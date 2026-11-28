@@ -1,19 +1,23 @@
--- Telescope picker for axum/utoipa endpoints. A `// METHOD /full/path` comment
--- above #[utoipa::path(..)] supplies the full URL; bare attrs get (no prefix).
--- The same comment over a plain fn (no utoipa) also counts - see parse_anchor.
+-- Telescope picker for axum/utoipa endpoints. Full URLs come from the router
+-- tree (axum_router_tree). A `// METHOD /full/path` comment over a handler is
+-- the fallback, and the only source for a plain fn no router mounts.
 
-local M            = {}
+local M               = {}
 
-local pickers      = require('telescope.pickers')
-local finders      = require('telescope.finders')
-local conf         = require('telescope.config').values
-local actions      = require('telescope.actions')
-local action_state = require('telescope.actions.state')
+-- false lists endpoints from route comments and bare utoipa attrs only.
+local use_router_tree = true
 
-local utils        = require('config.utils')
+local pickers         = require('telescope.pickers')
+local finders         = require('telescope.finders')
+local conf            = require('telescope.config').values
+local actions         = require('telescope.actions')
+local action_state    = require('telescope.actions.state')
 
-local METHODS      = 'GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE'
-local METHOD_LIST  = { 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', 'TRACE' }
+local utils           = require('config.utils')
+local router_tree     = require('custom.axum_router_tree')
+
+local METHODS         = 'GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE'
+local METHOD_LIST     = { 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', 'TRACE' }
 
 local function rg_vimgrep(pattern, extra_args, paths)
   local cmd = { 'rg', '--vimgrep', '--no-heading', '--color=never',
@@ -213,16 +217,62 @@ local function collect_utoipa(file)
   return out
 end
 
+local function real(path) return vim.uv.fs_realpath(path) or vim.fn.fnamemodify(path, ':p') end
+
+local function hkey(file, lnum) return real(file) .. ':' .. lnum end
+
+-- Router-tree routes as picker items, grouped by handler position.
+local function collect_tree(file)
+  local groups = {}
+  if not use_router_tree then return groups end
+  local cwd = real(vim.fn.getcwd())
+  -- The mount prefix may sit in a sibling crate, so scan from the repo root.
+  local root = vim.fs.root(cwd, '.git') or cwd
+  local target = file and real(file)
+  for _, r in ipairs(router_tree.routes(root)) do
+    local shown = r.file and (target and r.file == target
+      or not target and vim.startswith(r.file, cwd .. '/'))
+    if shown then
+      local key = r.file .. ':' .. r.line
+      local group = groups[key] or { items = {}, certain = true }
+      groups[key] = group
+      if r.uncertain then group.certain = false end
+      for _, path in ipairs(r.paths) do
+        table.insert(group.items, {
+          method       = r.method,
+          path         = path,
+          file         = file or r.file:sub(#cwd + 2),
+          handler      = r.name,
+          handler_lnum = r.line,
+          doc          = r.doc,
+          kind         = 'tree',
+        })
+      end
+    end
+  end
+  return groups
+end
+
+-- A comment loses to the tree only when the tree is sure and disagrees.
+local function overruled(group, path)
+  if not (group and group.certain) then return false end
+  for _, item in ipairs(group.items) do
+    if item.path == path then return false end
+  end
+  return true
+end
+
 local function collect_all(file)
   local anchored          = collect_anchored(file)
   local utoipa            = collect_utoipa(file)
+  local tree              = collect_tree(file)
 
   -- Index utoipa entries by handler position so an anchor can be checked
   -- against the route its handler actually declares.
   local utoipa_by_handler = {}
   for _, e in ipairs(utoipa) do
     if e.handler_lnum then
-      utoipa_by_handler[e.file .. ':' .. e.handler_lnum] = e
+      utoipa_by_handler[hkey(e.file, e.handler_lnum)] = e
     end
   end
 
@@ -232,22 +282,28 @@ local function collect_all(file)
   -- mismatch means the comment merely mentions another endpoint in prose.
   local items, seen = {}, {}
   for _, e in ipairs(anchored) do
-    local key = e.handler_lnum and (e.file .. ':' .. e.handler_lnum)
+    local key = e.handler_lnum and hkey(e.file, e.handler_lnum)
     local u = key and utoipa_by_handler[key]
     -- Strip the anchor's `?query`: utoipa's `path` is the route only, so a
     -- documented query string would otherwise break the suffix match.
     local epath = e.path:gsub('%?.*$', '')
-    if u and u.method == e.method and (u.path == '/' or epath:sub(- #u.path) == u.path) then
-      seen[key] = true
-      table.insert(items, e)
-    elseif e.target == 'fn' then
-      -- No utoipa attr on this handler: the strict banner is the only source.
+    local agrees = u and u.method == e.method
+        and (u.path == '/' or epath:sub(- #u.path) == u.path)
+    -- With no utoipa attr on the handler a strict banner stands on its own.
+    if (agrees or e.target == 'fn') and not overruled(key and tree[key], epath) then
       if key then seen[key] = true end
       table.insert(items, e)
     end
   end
+  -- The tree covers every handler a trusted comment has not already named.
+  for key, group in pairs(tree) do
+    if not seen[key] then
+      seen[key] = true
+      vim.list_extend(items, group.items)
+    end
+  end
   for _, e in ipairs(utoipa) do
-    local key = e.handler_lnum and (e.file .. ':' .. e.handler_lnum)
+    local key = e.handler_lnum and hkey(e.file, e.handler_lnum)
     if not (key and seen[key]) then table.insert(items, e) end
   end
 
