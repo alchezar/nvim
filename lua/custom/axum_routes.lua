@@ -123,7 +123,9 @@ local function parse_anchor(text)
   local meth, path
   for _, mm in ipairs(METHOD_LIST) do
     local p = text:match(mm .. '%s+`?(/[^`%s),]*)')
-    if p then meth, path = mm, p; break end
+    if p then
+      meth, path = mm, p; break
+    end
   end
   if not meth then return nil end
   local body = text:match('^%s*//+%s*(.-)%s*$') or ''
@@ -212,8 +214,8 @@ local function collect_utoipa(file)
 end
 
 local function collect_all(file)
-  local anchored = collect_anchored(file)
-  local utoipa   = collect_utoipa(file)
+  local anchored          = collect_anchored(file)
+  local utoipa            = collect_utoipa(file)
 
   -- Index utoipa entries by handler position so an anchor can be checked
   -- against the route its handler actually declares.
@@ -290,38 +292,38 @@ local function trunc(s, n)
 end
 
 local function make_entry(item)
-  local method   = string.format('%-7s', item.method)
-  local mark     = item.kind == 'no-prefix' and PARTIAL_MARK or ''
+  local method        = string.format('%-7s', item.method)
+  local mark          = item.kind == 'no-prefix' and PARTIAL_MARK or ''
   -- Dim '/api/v<N>/' prefix, '{...}' placeholders, and '?...' query so literal
   -- route segments stand out.
-  local q        = item.path:find('?', 1, true)
-  local base     = q and item.path:sub(1, q - 1) or item.path
-  local path_q   = q and item.path:sub(q) or ''
-  local pre_end  = base:match('^/api/v%d+()/')
-  local path_pre = pre_end and base:sub(1, pre_end - 1) or ''
-  local path_b   = pre_end and base:sub(pre_end) or base
-  local arrow    = item.handler and ' -> ' or ''
-  local handler  = item.handler or ''
-  local doc      = item.doc and ('  ' .. trunc(item.doc, DOC_MAX)) or ''
+  local q             = item.path:find('?', 1, true)
+  local base          = q and item.path:sub(1, q - 1) or item.path
+  local path_q        = q and item.path:sub(q) or ''
+  local pre_end       = base:match('^/api/v%d+()/')
+  local path_pre      = pre_end and base:sub(1, pre_end - 1) or ''
+  local path_b        = pre_end and base:sub(pre_end) or base
+  local arrow         = item.handler and ' -> ' or ''
+  local handler       = item.handler or ''
+  local doc           = item.doc and ('  ' .. trunc(item.doc, DOC_MAX)) or ''
   -- Mirrored path: the file name leads, so a narrow window cuts the root instead.
   local mpath, mstyle = utils.mirror_path(item.file, { name_hl = 'TelescopeResultsFileName' })
-  local file_tag = '  ' .. mpath
-  local text     = method .. mark .. path_pre .. path_b .. path_q
+  local file_tag      = '  ' .. mpath
+  local text          = method .. mark .. path_pre .. path_b .. path_q
       .. arrow .. handler .. doc .. file_tag
 
-  local p0       = 0
-  local p1       = #method
-  local p2       = p1 + #mark
-  local p3       = p2 + #path_pre
-  local p4       = p3 + #path_b
-  local p5       = p4 + #path_q
-  local p6       = p5 + #arrow
-  local p7       = p6 + #handler
-  local p8       = p7 + #doc
+  local p0            = 0
+  local p1            = #method
+  local p2            = p1 + #mark
+  local p3            = p2 + #path_pre
+  local p4            = p3 + #path_b
+  local p5            = p4 + #path_q
+  local p6            = p5 + #arrow
+  local p7            = p6 + #handler
+  local p8            = p7 + #doc
 
   -- Highlight literals bright and {placeholders} dim within path_b.
-  local path_hls = {}
-  local i        = 1
+  local path_hls      = {}
+  local i             = 1
   while i <= #path_b do
     local lb, rb = path_b:find('{[^}]-}', i)
     if not lb then
