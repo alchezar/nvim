@@ -818,6 +818,9 @@ local cache = {}
 -- Routes mounted anywhere under `root`. Each is { method, paths, file, line,
 -- name, doc, via, uncertain }. Rebuilt only when a Rust file changed on disk.
 function M.routes(root)
+  -- With no rust parser the picker still has the route comments to go by.
+  local ok, loaded = pcall(vim.treesitter.language.add, 'rust')
+  if not (ok and loaded) then return {} end
   local tomls = vim.fn.systemlist({ 'rg', '--files', '-g', 'Cargo.toml', root })
   if vim.v.shell_error ~= 0 or #tomls == 0 then return {} end
   local files = vim.fn.systemlist({ 'rg', '--files', '--type', 'rust', root })
