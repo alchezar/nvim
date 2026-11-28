@@ -53,12 +53,24 @@ paint over the SQL captures.
 
 ROUTE ANCHOR                                             *kinder-route-anchor*
 
-A comment naming `METHOD /path` above a handler registers it in the axum
+A comment naming `METHOD /path` above a handler gives its URL to the axum
 route picker: >
 
     // GET /users/{id}
     pub async fn get_user(...) -> ...
 <
+The picker works the full path out of the code that builds the routers, so a
+mounted handler needs no comment. The comment is the fallback where that
+cannot work, for a prefix computed at runtime (the picker shows `…` in its
+place) and for a handler no router in the project mounts.
+
+Where both exist, a comment that agrees with the routers is kept, which is
+how a query string gets into the list: >
+
+    // GET /users?page=1
+<
+A comment that disagrees with a path the routers settle is ignored.
+
 The strict form - the comment body is exactly the method and the path,
 optionally in backticks - is trusted on its own, so a handler carrying no
 `#[utoipa::path]` attribute still shows up. A route mentioned in prose counts
@@ -66,7 +78,8 @@ only when it agrees with the handler's utoipa attribute, which keeps a
 passing reference to some other endpoint out of the list.
 
 Read by `parse_anchor()` and `collect_anchored()` in
-`lua/custom/axum_routes.lua`.
+`lua/custom/axum_routes.lua`. The paths from the routers come from
+`lua/custom/axum_router_tree.lua`.
 
 ==============================================================================
 DOC COMMENTS                                                *kinder-tags-docs*
@@ -90,7 +103,8 @@ The `///` doc comment above an axum handler becomes its description in the
 route picker. The scan climbs past attributes and blank lines, and the
 topmost non-empty `///` line wins.
 
-Read by `lua/custom/axum_routes.lua`.
+Read by `lua/custom/axum_routes.lua` and, for a handler found through the
+routers, by `decorate()` in `lua/custom/axum_router_tree.lua`.
 
 MIGRATION DOC                                           *kinder-migration-doc*
 
