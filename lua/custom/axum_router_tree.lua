@@ -190,6 +190,21 @@ local function uses_of(ix, crate, mod)
   return ix.uses[k]
 end
 
+-- True when an attribute right above `node` matches `pattern`.
+local function has_attr(node, src, pattern)
+  local prev = node:prev_named_sibling()
+  while prev do
+    local t = prev:type()
+    if t == 'attribute_item' then
+      if txt(prev, src):find(pattern) then return true end
+    elseif t ~= 'line_comment' and t ~= 'block_comment' then
+      return false
+    end
+    prev = prev:prev_named_sibling()
+  end
+  return false
+end
+
 -- Attributes and the `///` summary above a fn, the way utoipa reads them.
 local function decorate(item, node, src)
   local prev = node:prev_named_sibling()
@@ -273,9 +288,13 @@ local function index_file(ix, path, crate, mod)
         end
       elseif t == 'mod_item' then
         local body, name = child:field('body')[1], child:field('name')[1]
+        local test_only = name and has_attr(child, src, 'cfg%(test%)')
         if body and name then
           local n = txt(name, src)
-          walk(body, join(m, n), in_test or n == 'tests' or n == 'test', nil)
+          walk(body, join(m, n), in_test or test_only or n == 'tests' or n == 'test', nil)
+        elseif test_only then
+          -- `#[cfg(test)] mod fixtures;` makes a whole file test code.
+          table.insert(ix.test_mods, key(crate, join(m, txt(name, src))))
         elseif name then
           -- `#[path = "auth.rs"] mod auth_routes;` names a file differently.
           local prev = child:prev_named_sibling()
@@ -303,12 +322,19 @@ local function index_file(ix, path, crate, mod)
 end
 
 local function index(tomls, files)
-  local ix = { items = {}, fns = {}, uses = {}, mods = {}, crates = {}, keep = {} }
+  local ix = { items = {}, fns = {}, uses = {}, mods = {}, crates = {}, keep = {}, test_mods = {} }
   local crates = crates_of(tomls)
   for _, c in ipairs(crates) do ix.crates[c.name] = true end
   for _, file in ipairs(files) do
     local crate, mod = locate(file, crates)
     if crate then index_file(ix, file, crate, mod) end
+  end
+  -- A test-only file may be indexed before the `mod` line that says so.
+  for _, item in ipairs(ix.fns) do
+    local k = key(item.crate, item.mod)
+    for _, test_mod in ipairs(ix.test_mods) do
+      if k == test_mod or vim.startswith(k, test_mod .. '::') then item.in_test = true end
+    end
   end
   return ix
 end
