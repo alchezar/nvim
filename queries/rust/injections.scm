@@ -312,31 +312,42 @@
  (#set! injection.priority 110))
 
 ; qb.push(/* language=sql */ "...") - any function or method call. The tag is `(_)`
-; for the same grammar-extras reason as the binding forms below.
+; for the same grammar-extras reason as the binding forms below. The string may
+; also be the receiver of one method call, as in `"...".to_string()`.
 ((arguments
    (_) @_tag
    .
-   (string_literal) @injection.content)
+   [(string_literal) @injection.content
+    (call_expression
+      function: (field_expression value: (string_literal) @injection.content))])
  (#lua-match? @_tag "language=sql")
  (#offset! @injection.content 0 1 0 -1)
  (#set! injection.include-children)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
-; qb.push(/* language=sql */ r"...")
+; qb.push(/* language=sql */ r"...") and r"...".to_string()
 ((arguments
    (_) @_tag
    .
-   (raw_string_literal (string_content) @injection.content))
+   [(raw_string_literal (string_content) @injection.content)
+    (call_expression
+      function: (field_expression
+        value: (raw_string_literal (string_content) @injection.content)))])
  (#lua-match? @_tag "language=sql")
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
 ; // language=sql  ->  let / const SQL: &str = "..."; / static SQL: &str = "...";
+; A `let` may also call one method on it, as in `let q = "...".to_string();`.
 ((_
    (line_comment) @_tag
    .
    [(let_declaration value: (string_literal) @injection.content)
+    (let_declaration
+      value: (call_expression
+        function: (field_expression
+          value: (string_literal) @injection.content)))
     (const_item value: (string_literal) @injection.content)
     (static_item value: (string_literal) @injection.content)])
  (#lua-match? @_tag "^//%s*language=sql")
@@ -350,6 +361,10 @@
    (line_comment) @_tag
    .
    [(let_declaration value: (raw_string_literal (string_content) @injection.content))
+    (let_declaration
+      value: (call_expression
+        function: (field_expression
+          value: (raw_string_literal (string_content) @injection.content))))
     (const_item value: (raw_string_literal (string_content) @injection.content))
     (static_item value: (raw_string_literal (string_content) @injection.content))])
  (#lua-match? @_tag "^//%s*language=sql")
@@ -361,6 +376,11 @@
 ; grammar extras: they are absent from the node types of every parent that can hold
 ; one, and naming them there makes tree-sitter reject the pattern as impossible.
 ([(let_declaration (_) @_tag . value: (string_literal) @injection.content)
+  (let_declaration
+    (_) @_tag
+    .
+    value: (call_expression
+      function: (field_expression value: (string_literal) @injection.content)))
   (const_item (_) @_tag . value: (string_literal) @injection.content)
   (static_item (_) @_tag . value: (string_literal) @injection.content)]
  (#lua-match? @_tag "language=sql")
@@ -370,6 +390,12 @@
  (#set! injection.priority 110))
 
 ([(let_declaration (_) @_tag . value: (raw_string_literal (string_content) @injection.content))
+  (let_declaration
+    (_) @_tag
+    .
+    value: (call_expression
+      function: (field_expression
+        value: (raw_string_literal (string_content) @injection.content))))
   (const_item (_) @_tag . value: (raw_string_literal (string_content) @injection.content))
   (static_item (_) @_tag . value: (raw_string_literal (string_content) @injection.content))]
  (#lua-match? @_tag "language=sql")
