@@ -33,6 +33,12 @@ T['SQL keyword'] = new_set({
     -- 3a67ee0. A `\` continuation split the string, losing words.
     { 'tagged binding',       { '// language=sql', 'let q = "SELECT id \\', '    FROM users";' },       'FROM' },
     { 'tagged call argument', { 'qb.push(/* language=sql */ "SELECT id FROM users");' } },
+    -- The tagged string is the receiver of a method call, not the argument.
+    { 'tagged receiver', { 'sqlx::raw_sql(AssertSqlSafe(', '    //language=sql',
+      '    r"SELECT id FROM users"', '    .to_string(),', '));' } },
+    { 'tagged plain receiver', { 'qb.push(/* language=sql */ "SELECT id FROM users".to_owned());' } },
+    { 'tagged let receiver',   { '// language=sql', 'let q = r"SELECT id FROM users".to_string();' } },
+    { 'wrapped let receiver',  { 'let q =', '    // language=sql', '    "SELECT id FROM users".to_string();' } },
   },
 })
 
@@ -43,8 +49,9 @@ end
 
 T['plain Rust string stays Rust'] = new_set({
   parametrize = {
-    { 'untagged binding', { 'let q = "SELECT id FROM users";' } },
-    { 'other macro',      { 'println!("SELECT {}", id);' } },
+    { 'untagged binding',  { 'let q = "SELECT id FROM users";' } },
+    { 'other macro',       { 'println!("SELECT {}", id);' } },
+    { 'untagged receiver', { 'qb.push(r"SELECT id FROM users".to_string());' } },
   },
 })
 
