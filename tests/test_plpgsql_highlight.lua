@@ -65,4 +65,81 @@ T['works without the sql parser'] = function()
   eq(child.v.errmsg, '')
 end
 
+-- The same kind of function in a tagged Rust string, as sync_itinerary_tests.rs
+-- writes it.
+local RUST = {
+  'fn f(pool: &PgPool) {',
+  '    sqlx::raw_sql(AssertSqlSafe(',
+  '        //language=sql',
+  '        r"',
+  '            CREATE FUNCTION f() RETURNS trigger AS $$',
+  '            BEGIN',
+  "                IF nextval('s') = 1 THEN",
+  "                    RAISE EXCEPTION 'refused';",
+  '                END IF;',
+  '                RETURN NEW;',
+  '            END',
+  '            $$ LANGUAGE plpgsql;',
+  '            DROP TRIGGER IF EXISTS t ON items;',
+  '        "',
+  '        .to_string(),',
+  '    ));',
+  '}',
+}
+
+local function rust_buffer()
+  child.setup({ treesitter = true })
+  child.lua([[require('plugins.plpgsql_highlight')]])
+  child.api.nvim_buf_set_lines(0, 0, -1, false, RUST)
+  child.cmd('setlocal filetype=rust')
+  child.lua([[
+    vim.treesitter.start(0, 'rust')
+    vim.treesitter.get_parser(0):parse(true)
+  ]])
+end
+
+-- Screen attribute of each { row, word } (1-based), as drawn now.
+local function attrs(words)
+  return child.lua([[
+    vim.cmd('redraw!')
+    local out = {}
+    for _, w in ipairs(...) do
+      local col = vim.fn.getline(w[1]):find(w[2], 1, true)
+      local p = vim.fn.screenpos(0, w[1], col)
+      out[#out + 1] = vim.fn.screenattr(p.row, p.col)
+    end
+    return out
+  ]], { words })
+end
+
+-- A word the sql grammar leaves uncaptured used to keep the color of the Rust
+-- string around it, as if it were not SQL at all.
+T['bare words of SQL in a Rust string lose the string color'] = function()
+  rust_buffer()
+  local words = {
+    { 5, '$$' }, { 7, 'IF' }, { 7, 'nextval' }, { 8, 'RAISE' }, { 8, 'EXCEPTION' },
+    { 9, 'IF' }, { 11, 'END' }, { 12, 'plpgsql' }, { 13, 'TRIGGER' }, { 13, 'items' },
+  }
+  local got = attrs(vim.list_extend({ { 4, 'r"' }, { 8, "'refused'" } }, words))
+  local string_attr, still = got[1], {}
+  for i, w in ipairs(words) do
+    if got[i + 2] == string_attr then still[#still + 1] = w[2] end
+  end
+  eq(still, {})
+  -- An SQL string stays a string.
+  eq(got[2], string_attr)
+end
+
+-- Words sql colors itself look the same with the painter as without it.
+T['SQL in a Rust string keeps the colors sql gives it'] = function()
+  rust_buffer()
+  local words = { { 5, 'CREATE' }, { 5, 'trigger' }, { 6, 'BEGIN' }, { 12, 'LANGUAGE' }, { 13, 'DROP' } }
+  local with = attrs(words)
+  child.lua([[
+    local ns = vim.api.nvim_get_namespaces().plpgsql_injected
+    vim.api.nvim_set_decoration_provider(ns, {})
+  ]])
+  eq(attrs(words), with)
+end
+
 return T
