@@ -168,4 +168,26 @@ T['a markdown file lists its headings and enter jumps to one'] = function()
     { { '1 Guide', '> 3 Install', '5 Usage' }, 3 })
 end
 
+-- Makefile has no server either: targets, help text and calls from the buffer.
+T['a makefile lists its targets under sections and enter jumps to one'] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, {
+    'all: build',
+    '# Build ----------',
+    'build: ## Build it',
+    '\tcargo build',
+    'ci: build ## CI run',
+    '\t$(MAKE) lint',
+  })
+  child.cmd('setfiletype make')
+  child.api.nvim_win_set_cursor(0, { 4, 0 })
+  local list = rows([[require('config.utils').document_symbols()]])
+  child.cmd('stopinsert')
+  child.type_keys('<Down>', '<CR>')
+  child.lua('vim.wait(100)')
+  eq({ list, child.api.nvim_win_get_cursor(0)[1] }, {
+    { '1 all -> build', '2 Build', '> 3 build Build it', '5 ci CI run -> build lint' },
+    5,
+  })
+end
+
 return T
