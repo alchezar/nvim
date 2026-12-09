@@ -1368,6 +1368,10 @@ local function set_symbol_hl()
     vim.api.nvim_set_hl(0, 'TelescopeSymbolHeading' .. level,
       { fg = colors[color] --[[@as string]], bold = true })
   end
+  -- Makefile outline: targets green like makeTarget (Function) in the buffer.
+  vim.api.nvim_set_hl(0, 'TelescopeMakeSection', { fg = colors.orange, bold = true })
+  vim.api.nvim_set_hl(0, 'TelescopeMakeTarget', { fg = colors.green })
+  vim.api.nvim_set_hl(0, 'TelescopeMakeCall', { fg = colors.cyan })
 end
 set_symbol_hl()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = set_symbol_hl })
@@ -1490,40 +1494,16 @@ M.focus_symbol_at_cursor = focus_symbol_at_cursor
 -- Struct fields and enum variants swell the symbol list; hide them. Flip to true to show them.
 local SHOW_MEMBERS = false
 
--- Markdown has no LSP here, so the outline is parsed out of the buffer itself.
-local function markdown_outline(bufnr)
-  local headings = require('custom.markdown_outline').headings(bufnr)
-  if #headings == 0 then
-    vim.notify('No headings in this buffer', vim.log.levels.INFO)
-    return
-  end
-  local displayer = require('telescope.pickers.entry_display').create({
-    separator = ' ',
-    items = { { width = 5, right_justify = true }, { remaining = true } },
-  })
+-- Jump-to-line picker over an outline parsed out of the buffer itself (no
+-- LSP for it here), starting on the row around the cursor.
+local function outline_picker(bufnr, items, entry_maker)
   local opts = {}
   focus_symbol_at_cursor(opts)
   require('telescope.pickers').new(opts, {
     prompt_title = 'File structure',
     previewer = live_buffer_previewer(bufnr),
     sorter = require('telescope.config').values.generic_sorter(opts),
-    finder = require('telescope.finders').new_table({
-      results = headings,
-      entry_maker = function(h)
-        return {
-          value = h,
-          ordinal = h.text,
-          lnum = h.lnum,
-          col = 1,
-          display = function(e)
-            return displayer({
-              { tostring(e.lnum),                           'TelescopeResultsLineNr' },
-              { ('  '):rep(e.value.indent) .. e.value.text, 'TelescopeSymbolHeading' .. e.value.level },
-            })
-          end,
-        }
-      end,
-    }),
+    finder = require('telescope.finders').new_table({ results = items, entry_maker = entry_maker }),
     attach_mappings = function(prompt_bufnr)
       require('telescope.actions').select_default:replace(function()
         local entry = require('telescope.actions.state').get_selected_entry()
@@ -1538,12 +1518,120 @@ local function markdown_outline(bufnr)
   }):find()
 end
 
+local function markdown_outline(bufnr)
+  local headings = require('custom.markdown_outline').headings(bufnr)
+  if #headings == 0 then
+    vim.notify('No headings in this buffer', vim.log.levels.INFO)
+    return
+  end
+  local displayer = require('telescope.pickers.entry_display').create({
+    separator = ' ',
+    items = { { width = 5, right_justify = true }, { remaining = true } },
+  })
+  outline_picker(bufnr, headings, function(h)
+    return {
+      value = h,
+      ordinal = h.text,
+      lnum = h.lnum,
+      col = 1,
+      display = function(e)
+        return displayer({
+          { tostring(e.lnum),                           'TelescopeResultsLineNr' },
+          { ('  '):rep(e.value.indent) .. e.value.text, 'TelescopeSymbolHeading' .. e.value.level },
+        })
+      end,
+    }
+  end)
+end
+
+-- Makefile columns are line, target, help text and `-> called targets`.
+local MAKE_NAME_MAX = 30
+
+local function make_outline(bufnr)
+  local items = require('custom.make_outline').items(bufnr)
+  local name_w, desc_w, calls_w = 0, 0, 0
+  for _, it in ipairs(items) do
+    if it.kind == 'target' then
+      name_w = math.max(name_w, 2 * it.indent + vim.fn.strdisplaywidth(it.name))
+      desc_w = math.max(desc_w, vim.fn.strdisplaywidth(it.desc))
+      if #it.calls > 0 then calls_w = math.max(calls_w, 3 + #table.concat(it.calls, ' ')) end
+    end
+  end
+  if name_w == 0 then
+    vim.notify('No targets in this buffer', vim.log.levels.INFO)
+    return
+  end
+  name_w = math.min(name_w, MAKE_NAME_MAX) + 1
+  local columns = { { width = 5, right_justify = true }, { width = name_w } }
+  -- Calls fit whole when the window allows, the help text takes the rest but
+  -- keeps over half of the free room. No help text anywhere: no column.
+  if desc_w > 0 then
+    columns[#columns + 1] = {
+      width = function(_, cols)
+        local free = cols - 5 - name_w - 3
+        return math.max(1, math.min(desc_w + 1, math.max(free - calls_w, math.floor(free * 0.55))))
+      end,
+    }
+  end
+  columns[#columns + 1] = { remaining = true }
+  local display_ = require('telescope.pickers.entry_display')
+  local target_display = display_.create({ separator = ' ', items = columns })
+  -- A row with no calls lets its help text run to the window edge.
+  local plain_display = display_.create({
+    separator = ' ',
+    items = { { width = 5, right_justify = true }, { width = name_w }, { remaining = true } },
+  })
+  local section_display = display_.create({
+    separator = ' ',
+    items = { { width = 5, right_justify = true }, { remaining = true } },
+  })
+  outline_picker(bufnr, items, function(it)
+    if it.kind == 'section' then
+      return {
+        value = it,
+        ordinal = it.text,
+        lnum = it.lnum,
+        col = 1,
+        display = function(e)
+          return section_display({ { tostring(e.lnum), 'TelescopeResultsLineNr' }, { it.text, 'TelescopeMakeSection' } })
+        end,
+      }
+    end
+    local called = table.concat(it.calls, ' ')
+    local calls = called ~= '' and '-> ' .. called or ''
+    return {
+      value = it,
+      ordinal = table.concat({ it.name, it.desc, called }, ' '),
+      lnum = it.lnum,
+      col = 1,
+      display = function(e)
+        local row = {
+          { tostring(e.lnum),                 'TelescopeResultsLineNr' },
+          { ('  '):rep(it.indent) .. it.name, 'TelescopeMakeTarget' },
+        }
+        if calls == '' then
+          row[#row + 1] = it.desc
+          return plain_display(row)
+        end
+        if desc_w > 0 then row[#row + 1] = it.desc end
+        -- The arrow stays muted so the called names read as the content.
+        row[#row + 1] = {
+          calls,
+          function() return { { { 0, 2 }, 'TelescopeResultsComment' }, { { 3, #calls }, 'TelescopeMakeCall' } } end,
+        }
+        return target_display(row)
+      end,
+    }
+  end)
+end
+
 -- File structure (Telescope). Rust only: prefix each symbol with a visibility
 -- marker read off the `pub` keyword on its source line.
 function M.document_symbols()
   local builtin = require('telescope.builtin')
   local bufnr = vim.api.nvim_get_current_buf()
   if vim.bo[bufnr].filetype == 'markdown' then return markdown_outline(bufnr) end
+  if vim.bo[bufnr].filetype == 'make' then return make_outline(bufnr) end
   -- nil key = no filter; icon-prefixed kind name matches how lsp_icons patched it.
   local icons = require('config.lsp_icons').icons
   local ignore_symbols = SHOW_MEMBERS and nil
