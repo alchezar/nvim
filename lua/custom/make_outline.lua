@@ -126,8 +126,9 @@ local function make_calls(recipe, out)
 end
 
 -- Outline in file order: { kind = 'section', lnum, text } and
--- { kind = 'target', lnum, name, desc, calls, indent }. `calls` holds the
--- prerequisites, then the recursive make calls of the recipe.
+-- { kind = 'target', lnum, name, names, desc, calls, indent }. `name` joins
+-- the `names` a rule line defines; `calls` holds the prerequisites, then the
+-- recursive make calls of the recipe.
 function M.items(bufnr)
   local lines = logical_lines(bufnr)
   local out, pending, in_rule, current, in_define, section = {}, {}, false, nil, false, false
@@ -204,6 +205,7 @@ function M.items(bufnr)
               kind = 'target',
               lnum = line.lnum,
               name = table.concat(names, ' '),
+              names = names,
               desc = desc,
               calls = {},
               indent = section and 1 or 0,
@@ -221,6 +223,17 @@ function M.items(bufnr)
     end
   end
   return out
+end
+
+-- Target name -> the item of its first rule line, where a call to it leads.
+function M.definitions(items)
+  local defs = {}
+  for _, it in ipairs(items) do
+    if it.kind == 'target' then
+      for _, name in ipairs(it.names) do defs[name] = defs[name] or it end
+    end
+  end
+  return defs
 end
 
 return M

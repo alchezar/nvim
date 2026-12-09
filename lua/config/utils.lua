@@ -1481,10 +1481,13 @@ local function focus_entry(opts, better)
 end
 
 -- Symbol enclosing the cursor: greatest start line still <= the cursor.
+-- A `no_focus` row only points at another row's line (a make call), so the
+-- focus skips it.
 local function focus_symbol_at_cursor(opts)
   local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
   focus_entry(opts, function(entry, best)
-    return entry.lnum ~= nil and entry.lnum <= cursor_line and (not best or entry.lnum > best.lnum)
+    return entry.lnum ~= nil and not entry.no_focus and entry.lnum <= cursor_line
+        and (not best or entry.lnum > best.lnum)
   end)
 end
 
@@ -1544,82 +1547,98 @@ local function markdown_outline(bufnr)
   end)
 end
 
--- Makefile columns are line, target, help text and `-> called targets`.
+-- Makefile rows: each target with its help text, then a row per target it
+-- calls, which leads to that target's own rule.
 local MAKE_NAME_MAX = 30
 
 local function make_outline(bufnr)
-  local items = require('custom.make_outline').items(bufnr)
-  local name_w, desc_w, calls_w = 0, 0, 0
+  local outline = require('custom.make_outline')
+  local items = outline.items(bufnr)
+  local defs = outline.definitions(items)
+  local rows, name_w = {}, 0
   for _, it in ipairs(items) do
+    rows[#rows + 1] = it
     if it.kind == 'target' then
       name_w = math.max(name_w, 2 * it.indent + vim.fn.strdisplaywidth(it.name))
-      desc_w = math.max(desc_w, vim.fn.strdisplaywidth(it.desc))
-      if #it.calls > 0 then calls_w = math.max(calls_w, 3 + #table.concat(it.calls, ' ')) end
+      for _, call in ipairs(it.calls) do
+        rows[#rows + 1] = { kind = 'call', name = call, parent = it, def = defs[call] }
+        name_w = math.max(name_w, 2 * it.indent + 5 + vim.fn.strdisplaywidth(call))
+      end
     end
   end
   if name_w == 0 then
     vim.notify('No targets in this buffer', vim.log.levels.INFO)
     return
   end
-  name_w = math.min(name_w, MAKE_NAME_MAX) + 1
-  local columns = { { width = 5, right_justify = true }, { width = name_w } }
-  -- Calls fit whole when the window allows, the help text takes the rest but
-  -- keeps over half of the free room. No help text anywhere: no column.
-  if desc_w > 0 then
-    columns[#columns + 1] = {
-      width = function(_, cols)
-        local free = cols - 5 - name_w - 3
-        return math.max(1, math.min(desc_w + 1, math.max(free - calls_w, math.floor(free * 0.55))))
-      end,
-    }
-  end
-  columns[#columns + 1] = { remaining = true }
   local display_ = require('telescope.pickers.entry_display')
-  local target_display = display_.create({ separator = ' ', items = columns })
-  -- A row with no calls lets its help text run to the window edge.
-  local plain_display = display_.create({
+  local line_hl = 'TelescopeResultsLineNr'
+  local row_display = display_.create({
     separator = ' ',
-    items = { { width = 5, right_justify = true }, { width = name_w }, { remaining = true } },
+    items = {
+      { width = 5,                                  right_justify = true },
+      { width = math.min(name_w, MAKE_NAME_MAX) + 1 },
+      { remaining = true },
+    },
   })
   local section_display = display_.create({
     separator = ' ',
     items = { { width = 5, right_justify = true }, { remaining = true } },
   })
-  outline_picker(bufnr, items, function(it)
+  -- Call rows share their target's ordinal, so a filtered list keeps each
+  -- target together with its calls.
+  local function ordinal(it)
+    return table.concat({ it.name, it.desc, table.concat(it.calls, ' ') }, ' ')
+  end
+  outline_picker(bufnr, rows, function(it)
     if it.kind == 'section' then
       return {
         value = it,
         ordinal = it.text,
         lnum = it.lnum,
         col = 1,
-        display = function(e)
-          return section_display({ { tostring(e.lnum), 'TelescopeResultsLineNr' }, { it.text, 'TelescopeMakeSection' } })
+        display = function()
+          return section_display({ { tostring(it.lnum), line_hl }, { it.text, 'TelescopeMakeSection' } })
         end,
       }
     end
-    local called = table.concat(it.calls, ' ')
-    local calls = called ~= '' and '-> ' .. called or ''
+    if it.kind == 'target' then
+      return {
+        value = it,
+        ordinal = ordinal(it),
+        lnum = it.lnum,
+        col = 1,
+        display = function()
+          return row_display({
+            { tostring(it.lnum),                line_hl },
+            { ('  '):rep(it.indent) .. it.name, 'TelescopeMakeTarget' },
+            it.desc,
+          })
+        end,
+      }
+    end
+    -- A call to no target of this file (a file, a variable) stays muted and
+    -- leads back to the rule that names it.
+    local def = it.def
+    local pad = ('  '):rep(it.parent.indent + 1)
+    local text = pad .. '-> ' .. it.name
+    local name_hl = def and 'TelescopeMakeCall' or 'TelescopeResultsComment'
     return {
       value = it,
-      ordinal = table.concat({ it.name, it.desc, called }, ' '),
-      lnum = it.lnum,
+      ordinal = ordinal(it.parent),
+      lnum = def and def.lnum or it.parent.lnum,
       col = 1,
-      display = function(e)
-        local row = {
-          { tostring(e.lnum),                 'TelescopeResultsLineNr' },
-          { ('  '):rep(it.indent) .. it.name, 'TelescopeMakeTarget' },
-        }
-        if calls == '' then
-          row[#row + 1] = it.desc
-          return plain_display(row)
-        end
-        if desc_w > 0 then row[#row + 1] = it.desc end
-        -- The arrow stays muted so the called names read as the content.
-        row[#row + 1] = {
-          calls,
-          function() return { { { 0, 2 }, 'TelescopeResultsComment' }, { { 3, #calls }, 'TelescopeMakeCall' } } end,
-        }
-        return target_display(row)
+      no_focus = true,
+      display = function()
+        return row_display({
+          def and { tostring(def.lnum), line_hl } or '',
+          {
+            text,
+            function()
+              return { { { #pad, #pad + 2 }, 'TelescopeResultsComment' }, { { #pad + 3, #text }, name_hl } }
+            end,
+          },
+          { def and def.desc or '', 'TelescopeResultsComment' },
+        })
       end,
     }
   end)
