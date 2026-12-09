@@ -169,25 +169,75 @@ T['a markdown file lists its headings and enter jumps to one'] = function()
 end
 
 -- Makefile has no server either: targets, help text and calls from the buffer.
-T['a makefile lists its targets under sections and enter jumps to one'] = function()
-  child.api.nvim_buf_set_lines(0, 0, -1, false, {
-    'all: build',
-    '# Build ----------',
-    'build: ## Build it',
-    '\tcargo build',
-    'ci: build ## CI run',
-    '\t$(MAKE) lint',
-  })
+local MAKEFILE = {
+  'all: build',
+  '# Build ----------',
+  'build: ## Build it',
+  '\tcargo build',
+  'ci: build out.txt ## CI run',
+  '\t$(MAKE) lint',
+  'lint: ## Lint it',
+}
+
+-- The Makefile picker over MAKEFILE with the cursor on `cursor_line`.
+local function make_rows(cursor_line)
+  child.api.nvim_buf_set_lines(0, 0, -1, false, MAKEFILE)
   child.cmd('setfiletype make')
-  child.api.nvim_win_set_cursor(0, { 4, 0 })
+  child.api.nvim_win_set_cursor(0, { cursor_line, 0 })
   local list = rows([[require('config.utils').document_symbols()]])
   child.cmd('stopinsert')
-  child.type_keys('<Down>', '<CR>')
+  return list
+end
+
+-- Cursor line after `keys` in the picker.
+local function jump(...)
+  child.type_keys(...)
   child.lua('vim.wait(100)')
-  eq({ list, child.api.nvim_win_get_cursor(0)[1] }, {
-    { '1 all -> build', '2 Build', '> 3 build Build it', '5 ci CI run -> build lint' },
-    5,
+  return child.api.nvim_win_get_cursor(0)[1]
+end
+
+T['a makefile lists each target with the targets it calls under it'] = function()
+  eq(make_rows(1), {
+    '> 1 all', '3 -> build Build it',
+    '2 Build',
+    '3 build Build it',
+    '5 ci CI run', '3 -> build Build it', '-> out.txt', '7 -> lint Lint it',
+    '7 lint Lint it',
   })
+end
+
+T['the makefile picker starts on the target, not on a call to it'] = function()
+  local selected = vim.tbl_filter(function(r) return r:sub(1, 1) == '>' end, make_rows(4))
+  eq(selected, { '> 3 build Build it' })
+end
+
+T['enter on a call jumps to the called target'] = function()
+  make_rows(5)
+  eq(jump('<Down>', '<Down>', '<Down>', '<CR>'), 7)
+end
+
+T['a call to no target of the file leads to the rule naming it'] = function()
+  make_rows(1)
+  eq(jump('<Down>', '<Down>', '<Down>', '<Down>', '<Down>', '<Down>', '<CR>'), 5)
+end
+
+T['a filtered makefile list keeps each target with its calls'] = function()
+  make_rows(1)
+  child.type_keys('i', 'lint')
+  local list = child.lua([[
+    local out
+    vim.wait(2000, function()
+      for _, w in ipairs(vim.api.nvim_list_wins()) do
+        local b = vim.api.nvim_win_get_buf(w)
+        if vim.bo[b].filetype == 'TelescopeResults' then
+          out = vim.tbl_filter(function(r) return r:match('%S') end, vim.api.nvim_buf_get_lines(b, 0, -1, false))
+          return #out == 5
+        end
+      end
+    end)
+    return vim.tbl_map(function(r) return vim.trim((r:gsub('^>', ''):gsub('%s+', ' '))) end, out or {})
+  ]])
+  eq(list, { '7 lint Lint it', '5 ci CI run', '3 -> build Build it', '-> out.txt', '7 -> lint Lint it' })
 end
 
 return T

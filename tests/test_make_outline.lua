@@ -111,4 +111,13 @@ T['banner comments group the targets under them'] = function()
   })
 end
 
+T['a call leads to the first rule line naming its target'] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { 'a b: c', 'b: d', '.PHONY: c', 'c:' })
+  eq(child.lua([[
+    local outline = require('custom.make_outline')
+    local defs = outline.definitions(outline.items(0))
+    return { defs.a.lnum, defs.b.lnum, defs.c.lnum, defs.d == nil, defs['.PHONY'] == nil }
+  ]]), { 1, 1, 4, true, true })
+end
+
 return T
