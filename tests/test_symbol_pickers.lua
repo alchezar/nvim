@@ -240,4 +240,64 @@ T['a filtered makefile list keeps each target with its calls'] = function()
   eq(list, { '7 lint Lint it', '5 ci CI run', '3 -> build Build it', '-> out.txt', '7 -> lint Lint it' })
 end
 
+-- JSON has no server either: the key tree comes from the json parser.
+local JSON = {
+  '{',
+  '  "name": "app",',
+  '  "servers": [',
+  '    { "port": 80 },',
+  '    { "port": 81 }',
+  '  ]',
+  '}',
+}
+
+-- The JSON picker over `lines` with the cursor at `pos`.
+local function json_rows(lines, pos)
+  child.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  child.cmd('setfiletype json')
+  child.api.nvim_win_set_cursor(0, pos)
+  local list = rows([[require('config.utils').document_symbols()]])
+  child.cmd('stopinsert')
+  return list
+end
+
+T['a json file lists its key tree and enter jumps to the key'] = function()
+  eq(json_rows(JSON, { 1, 0 }), {
+    '> 2 name "app"',
+    '3 servers [2]',
+    '4 [0] {1}', '4 port 80',
+    '5 [1] {1}', '5 port 81',
+  })
+  child.type_keys('3j', '<CR>')
+  child.lua('vim.wait(100)')
+  eq(child.api.nvim_win_get_cursor(0), { 4, 6 })
+end
+
+T['a minified json line starts on the key under the cursor'] = function()
+  local selected = vim.tbl_filter(function(r) return r:sub(1, 1) == '>' end,
+    json_rows({ '{"a":{"b":1,"c":2}}' }, { 1, 16 }))
+  eq(selected, { '> 1 c 2' })
+  eq(jump('<CR>'), 1)
+  eq(child.api.nvim_win_get_cursor(0), { 1, 12 })
+end
+
+T['a filtered json row names its parents'] = function()
+  json_rows(JSON, { 1, 0 })
+  child.type_keys('i', 'port')
+  local list = child.lua([[
+    local out
+    vim.wait(2000, function()
+      for _, w in ipairs(vim.api.nvim_list_wins()) do
+        local b = vim.api.nvim_win_get_buf(w)
+        if vim.bo[b].filetype == 'TelescopeResults' then
+          out = vim.tbl_filter(function(r) return r:match('%S') end, vim.api.nvim_buf_get_lines(b, 0, -1, false))
+          return #out == 2
+        end
+      end
+    end)
+    return vim.tbl_map(function(r) return vim.trim((r:gsub('^>', ''):gsub('%s+', ' '))) end, out or {})
+  ]])
+  eq(list, { '4 port\\[0]\\servers 80', '5 port\\[1]\\servers 81' })
+end
+
 return T
