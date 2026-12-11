@@ -281,23 +281,67 @@ T['a minified json line starts on the key under the cursor'] = function()
   eq(child.api.nvim_win_get_cursor(0), { 1, 12 })
 end
 
-T['a filtered json row names its parents'] = function()
-  json_rows(JSON, { 1, 0 })
-  child.type_keys('i', 'port')
-  local list = child.lua([[
-    local out
+-- Picker rows once `n` of them are left after typing into the prompt.
+local function prompt_rows(n)
+  return child.lua([[
+    local n, out = ...
     vim.wait(2000, function()
       for _, w in ipairs(vim.api.nvim_list_wins()) do
         local b = vim.api.nvim_win_get_buf(w)
         if vim.bo[b].filetype == 'TelescopeResults' then
           out = vim.tbl_filter(function(r) return r:match('%S') end, vim.api.nvim_buf_get_lines(b, 0, -1, false))
-          return #out == 2
+          return #out == n
         end
       end
     end)
     return vim.tbl_map(function(r) return vim.trim((r:gsub('^>', ''):gsub('%s+', ' '))) end, out or {})
-  ]])
-  eq(list, { '4 port\\[0]\\servers 80', '5 port\\[1]\\servers 81' })
+  ]], { n })
+end
+
+T['a filtered json row names its parents'] = function()
+  json_rows(JSON, { 1, 0 })
+  child.type_keys('i', 'port')
+  eq(prompt_rows(2), { '4 port\\[0]\\servers 80', '5 port\\[1]\\servers 81' })
+end
+
+-- `big` has 21 members, one over the fold limit, and `small` has 20.
+local FOLD = { '{', '  "big": [' }
+for i = 1, 20 do FOLD[#FOLD + 1] = ('    %d,'):format(i) end
+vim.list_extend(FOLD, { '    "needle"', '  ],', '  "small": [' .. ('0, '):rep(19) .. '0]', '}' })
+
+-- Rows after `keys` in the picker, until the list settles.
+local function after(...)
+  child.type_keys(...)
+  child.lua('vim.wait(200)')
+  return rows('')
+end
+
+T['a json array over 20 members opens folded and zo opens it'] = function()
+  local list = json_rows(FOLD, { 1, 0 })
+  eq({ list[1], list[2], list[3] }, { '> 2 big [21]', '25 small [20]', '25 [0] 0' })
+  list = after('zo')
+  eq({ list[1], list[2], list[23] }, { '> 2 big [21]', '3 [0] 1', '25 small [20]' })
+end
+
+T['the key under the cursor comes out of its fold'] = function()
+  local list = json_rows(FOLD, { 17, 4 })
+  eq(vim.tbl_filter(function(r) return r:sub(1, 1) == '>' end, list), { '> 17 [14] 15' })
+end
+
+T['a fold key on a leaf folds its container and selects it'] = function()
+  json_rows(FOLD, { 17, 4 })
+  local list = after('za')
+  eq({ list[1], list[2] }, { '> 2 big [21]', '25 small [20]' })
+  list = after('zM')
+  eq(list, { '> 2 big [21]', '25 small [20]' })
+  list = after('zR')
+  eq({ list[2], list[23] }, { '3 [0] 1', '25 small [20]' })
+end
+
+T['a filter searches inside a fold'] = function()
+  json_rows(FOLD, { 1, 0 })
+  child.type_keys('i', 'needle')
+  eq(prompt_rows(1), { '23 [20]\\big "needle"' })
 end
 
 return T
