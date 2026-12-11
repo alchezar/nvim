@@ -2,6 +2,7 @@ require("config.options")                 -- Editor settings: numbers, indent, s
 require("config.neovide")                 -- Neovide GUI: font, opacity, title bar
 require('plugins.visual_multi_setup')     -- Multi-cursor; must load before plugins
 require("config.plugins")                 -- Bootstrap plugin manager and plugin list
+require('config.utils').guard_big_files() -- Files over 1 MB: lighter sleuth, matchparen
 require("plugins.langmapper_setup")       -- Ukrainian layout twins; before any keymaps
 require("config.autosave")                -- Auto-save buffers on change/focus loss
 require("config.keys")                    -- Global keymaps

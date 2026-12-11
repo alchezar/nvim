@@ -642,6 +642,34 @@ function M.go_to_interface()
   end, 0)
 end
 
+-- Past this size, plugins that copy or regex whole lines stall. A one-line
+-- 10 MB json hung color highlighting for minutes.
+local BIG_FILE_BYTES = 1024 * 1024
+
+-- True when the buffer holds more than BIG_FILE_BYTES.
+function M.is_big_buffer(bufnr)
+  if bufnr == nil or bufnr == 0 then bufnr = vim.api.nvim_get_current_buf() end
+  if not vim.api.nvim_buf_is_loaded(bufnr) then return false end
+  local lines = vim.api.nvim_buf_line_count(bufnr)
+  return vim.api.nvim_buf_get_offset(bufnr, lines) > BIG_FILE_BYTES
+end
+
+-- Tune sleuth and matchparen per file before it is read. The buffer is still
+-- empty then, so the size comes from disk.
+function M.guard_big_files()
+  vim.api.nvim_create_autocmd('BufReadPre', {
+    callback = function(args)
+      local big = vim.fn.getfsize(args.match) > BIG_FILE_BYTES
+      local b = vim.b[args.buf]
+      -- Sleuth's modeline scan regexes whole lines, a second per 10 MB.
+      b.sleuth_modelines = big and 0 or nil
+      -- On a long line matchparen burns its 300 ms timeout per cursor move.
+      b.matchparen_timeout = big and 20 or nil
+      b.matchparen_insert_timeout = big and 20 or nil
+    end,
+  })
+end
+
 -- Apply `tab_spaces` from the nearest rustfmt.toml.
 function M.apply_rustfmt_indent(bufnr)
   local path = vim.api.nvim_buf_get_name(bufnr)
