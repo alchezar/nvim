@@ -670,6 +670,44 @@ function M.guard_big_files()
   })
 end
 
+-- Stock vim.treesitter.get_captures_at_pos walks every capture on the row, so
+-- a cursor on a one-line 10 MB json cost seconds in matchparen's skip check
+-- and the Neovide cursor color. Same captures, searched in one column only.
+function M.limit_captures_at_pos()
+  local ts = vim.treesitter
+  ---@diagnostic disable-next-line: duplicate-set-field
+  ts.get_captures_at_pos = function(buf, row, col)
+    if buf == nil or buf == 0 then buf = vim.api.nvim_get_current_buf() end
+    local highlighter = ts.highlighter.active[buf]
+    if not highlighter then return {} end
+    local matches = {}
+    highlighter.tree:for_each_tree(function(tstree, tree)
+      if not tstree then return end
+      local root = tstree:root()
+      local root_start_row, _, root_end_row, _ = root:range()
+      if root_start_row > row or root_end_row < row then return end
+      local lang = tree:lang()
+      local query = ts.query.get(lang, 'highlights')
+      if not query then return end
+      local range = { start_col = col, end_col = col + 1 }
+      for id, node, metadata, match in query:iter_captures(root, buf, row, row, range) do
+        local capture = query.captures[id]
+        if capture and ts.is_in_node_range(node, row, col) then
+          local _, pattern_id = match:info()
+          matches[#matches + 1] = {
+            capture = capture,
+            metadata = metadata,
+            lang = lang,
+            id = id,
+            pattern_id = pattern_id,
+          }
+        end
+      end
+    end)
+    return matches
+  end
+end
+
 -- Apply `tab_spaces` from the nearest rustfmt.toml.
 function M.apply_rustfmt_indent(bufnr)
   local path = vim.api.nvim_buf_get_name(bufnr)

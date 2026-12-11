@@ -13,6 +13,9 @@ vim.api.nvim_create_autocmd('FileType', {
   end,
 })
 
+-- Captures under the cursor without a walk over the whole row (long lines).
+require('config.utils').limit_captures_at_pos()
+
 -- SQL parser misses `FOR UPDATE`/`FOR SHARE` inside sqlx::query!(); force-highlight via matchadd.
 vim.api.nvim_create_autocmd('BufWinEnter', {
   pattern = '*.rs',
