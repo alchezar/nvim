@@ -1503,30 +1503,51 @@ M.focus_symbol_at_cursor = focus_symbol_at_cursor
 -- Struct fields and enum variants swell the symbol list; hide them. Flip to true to show them.
 local SHOW_MEMBERS = false
 
--- Row at or before the cursor by line and column, for outlines that keep
--- several rows on one line. A cursor in the indent stands on the first one.
-local function focus_at_cursor_pos(opts)
+-- Cursor by line and column, for outlines that keep several rows on one
+-- line. A cursor in the indent stands on the line's first row.
+local function cursor_pos()
   local lnum, col = unpack(vim.api.nvim_win_get_cursor(0))
-  col = math.max(col + 1, vim.api.nvim_get_current_line():find('%S') or 1)
-  focus_entry(opts, function(entry, best)
-    if entry.lnum > lnum or (entry.lnum == lnum and entry.col > col) then return false end
-    return not best or entry.lnum > best.lnum
-        or (entry.lnum == best.lnum and entry.col > best.col)
-  end)
+  return lnum, math.max(col + 1, vim.api.nvim_get_current_line():find('%S') or 1)
+end
+
+-- Whether `row` sits at or before (lnum, col) and after `best`.
+local function nearer_before(row, best, lnum, col)
+  if row.lnum > lnum or (row.lnum == lnum and row.col > col) then return false end
+  return not best or row.lnum > best.lnum
+      or (row.lnum == best.lnum and row.col > best.col)
+end
+
+local function focus_at_cursor_pos(opts)
+  local lnum, col = cursor_pos()
+  focus_entry(opts, function(entry, best) return nearer_before(entry, best, lnum, col) end)
 end
 
 -- Jump-to-line picker over an outline parsed out of the buffer itself (no
--- LSP for it here), starting on the row around the cursor.
-local function outline_picker(bufnr, items, entry_maker, focus)
+-- LSP for it here), starting on the row around the cursor. `extra.focus`
+-- picks that row, `extra.hidden(value)` drops a row from the unfiltered list
+-- and `extra.attach(prompt_bufnr, map)` adds keys.
+local function outline_picker(bufnr, items, entry_maker, extra)
+  extra = extra or {}
   local opts = {}
-  focus = focus or focus_symbol_at_cursor
+  local focus = extra.focus or focus_symbol_at_cursor
   focus(opts)
+  local sorter = require('telescope.config').values.generic_sorter(opts)
+  if extra.hidden then
+    -- A -1 score would land in the discard cache and stay out of every
+    -- longer prompt. A filter result does not, so typing searches them.
+    local base = sorter.filter_function
+    sorter.filter_function = function(self, prompt, entry, ...)
+      if prompt == '' and extra.hidden(entry.value) then return -1, prompt end
+      if base then return base(self, prompt, entry, ...) end
+      return 0, prompt
+    end
+  end
   require('telescope.pickers').new(opts, {
     prompt_title = 'File structure',
     previewer = live_buffer_previewer(bufnr),
-    sorter = require('telescope.config').values.generic_sorter(opts),
+    sorter = sorter,
     finder = require('telescope.finders').new_table({ results = items, entry_maker = entry_maker }),
-    attach_mappings = function(prompt_bufnr)
+    attach_mappings = function(prompt_bufnr, map)
       require('telescope.actions').select_default:replace(function()
         local entry = require('telescope.actions.state').get_selected_entry()
         require('telescope.actions').close(prompt_bufnr)
@@ -1535,6 +1556,7 @@ local function outline_picker(bufnr, items, entry_maker, focus)
           vim.cmd('normal! zz')
         end
       end)
+      if extra.attach then extra.attach(prompt_bufnr, map) end
       return true
     end,
   }):find()
@@ -1666,6 +1688,10 @@ end
 -- JSON rows: the key tree, then under a filter, where the tree is gone, each
 -- key with its parents mirrored after it like mirror_path.
 local JSON_KEY_MAX, JSON_PATH_MAX = 30, 40
+-- Arrays and objects with more members than this open folded.
+local JSON_FOLD_OVER = 20
+-- nvim-tree's expander arrows, as in the feature tree panel.
+local JSON_ARROW_CLOSED, JSON_ARROW_OPEN = '\u{F460}', '\u{F47C}'
 local JSON_VALUE_HL = {
   string = 'TelescopeJsonString',
   number = 'TelescopeJsonNumber',
@@ -1676,7 +1702,31 @@ local JSON_VALUE_HL = {
 -- An empty key is legal JSON (package-lock has one) and needs to show.
 local function json_label(it) return it.key == '' and '""' or it.key end
 
--- `key\parent\...\root`, cut here so the styles stay inside the cell.
+-- Cuts a cell to `max` columns here, so its styles stay inside it.
+local function json_cell(text, style, max)
+  local cut = require('telescope.pickers.entry_display').truncate(text, max)
+  for _, s in ipairs(style) do
+    s[1] = { math.min(s[1][1], #cut), math.min(s[1][2], #cut) }
+  end
+  return { cut, function() return style end }
+end
+
+-- Indented key behind a fold arrow on non-empty containers.
+local function json_tree_cell(it, key_hl, folded)
+  local pad = ('  '):rep(it.depth)
+  local arrow = '  '
+  if (it.count or 0) > 0 then
+    arrow = (folded[it] and JSON_ARROW_CLOSED or JSON_ARROW_OPEN) .. ' '
+  end
+  local text = pad .. arrow .. json_label(it)
+  local at = #pad + #arrow
+  return json_cell(text, {
+    { { #pad, at },  'TelescopeResultsComment' },
+    { { at, #text }, key_hl },
+  }, JSON_KEY_MAX)
+end
+
+-- `key\parent\...\root`, the context a filtered row keeps.
 local function json_path_cell(it, key_hl)
   local text = json_label(it)
   local style = { { { 0, #text }, key_hl } }
@@ -1688,11 +1738,58 @@ local function json_path_cell(it, key_hl)
     style[#style + 1] = { { at + #PATH_ARROW, #text }, 'TelescopeResultsComment' }
     p = p.parent
   end
-  local cut = require('telescope.pickers.entry_display').truncate(text, JSON_PATH_MAX)
-  for _, s in ipairs(style) do
-    s[1] = { math.min(s[1][1], #cut), math.min(s[1][2], #cut) }
+  return json_cell(text, style, JSON_PATH_MAX)
+end
+
+-- Feature tree fold keys plus zo/zc/zR/zM. A leaf folds its container, and
+-- the selection climbs to the nearest row still shown.
+local function json_fold_keys(items, folded)
+  return function(prompt_bufnr, map)
+    local state = require('telescope.actions.state')
+    local picker = state.get_current_picker(prompt_bufnr)
+    local keep
+    picker:register_completion_callback(function(p)
+      local want = keep
+      keep = nil
+      if not want then return end
+      local index = {}
+      for i = 1, p.manager:num_results() do index[p.manager:get_entry(i).value] = i end
+      while want and not index[want] do want = want.parent end
+      if want then p:set_selection(p:get_row(index[want])) end
+    end)
+    local function fold(change)
+      return function()
+        local entry = state.get_selected_entry()
+        if not entry then return end
+        change(entry.value)
+        keep = entry.value
+        picker:refresh()
+      end
+    end
+    local function own(it) return (it.count or 0) > 0 and it or it.parent end
+    local toggle = fold(function(it)
+      local t = own(it)
+      if t then folded[t] = not folded[t] or nil end
+    end)
+    map('n', '<Tab>', toggle)
+    map('n', 'za', toggle)
+    map('n', 'zo', fold(function(it)
+      local t = own(it)
+      if t then folded[t] = nil end
+    end))
+    map('n', 'zc', fold(function(it)
+      local t = (it.count or 0) > 0 and not folded[it] and it or it.parent
+      if t then folded[t] = true end
+    end))
+    map('n', 'zR', fold(function()
+      for it in pairs(folded) do folded[it] = nil end
+    end))
+    map('n', 'zM', fold(function()
+      for _, it in ipairs(items) do
+        if (it.count or 0) > 0 then folded[it] = true end
+      end
+    end))
   end
-  return { cut, function() return style end }
 end
 
 local function json_outline(bufnr)
@@ -1706,7 +1803,7 @@ local function json_outline(bufnr)
   for _, it in ipairs(items) do
     local w = vim.fn.strdisplaywidth(json_label(it))
     chain_w[it] = w + (it.parent and 1 + chain_w[it.parent] or 0)
-    tree_w = math.max(tree_w, 2 * it.depth + w)
+    tree_w = math.max(tree_w, 2 * it.depth + 2 + w)
     path_w = math.max(path_w, chain_w[it])
   end
   local function displayer(key_w)
@@ -1714,6 +1811,26 @@ local function json_outline(bufnr)
       separator = ' ',
       items = { { width = 5, right_justify = true }, { width = key_w + 1 }, { remaining = true } },
     })
+  end
+  local folded = {}
+  for _, it in ipairs(items) do
+    if (it.count or 0) > JSON_FOLD_OVER then folded[it] = true end
+  end
+  -- The key under the cursor comes out of its folds.
+  local cur_lnum, cur_col = cursor_pos()
+  local here
+  for _, it in ipairs(items) do
+    if nearer_before(it, here, cur_lnum, cur_col) then here = it end
+  end
+  local p = here and here.parent
+  while p do
+    folded[p] = nil
+    p = p.parent
+  end
+  local function hidden(it)
+    local up = it.parent
+    while up and not folded[up] do up = up.parent end
+    return up ~= nil
   end
   local tree_display = displayer(math.min(tree_w, JSON_KEY_MAX))
   local path_display = displayer(math.min(path_w, JSON_PATH_MAX))
@@ -1733,10 +1850,10 @@ local function json_outline(bufnr)
         if ok and prompt ~= '' then
           return path_display({ lnum, json_path_cell(it, key_hl), value })
         end
-        return tree_display({ lnum, { ('  '):rep(it.depth) .. json_label(it), key_hl }, value })
+        return tree_display({ lnum, json_tree_cell(it, key_hl, folded), value })
       end,
     }
-  end, focus_at_cursor_pos)
+  end, { focus = focus_at_cursor_pos, hidden = hidden, attach = json_fold_keys(items, folded) })
 end
 
 -- File structure (Telescope). Rust only: prefix each symbol with a visibility

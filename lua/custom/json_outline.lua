@@ -25,12 +25,14 @@ local function members(node)
   return out
 end
 
--- Containers show their size, scalars their source text.
+-- Containers show their size and return it, scalars show their source text.
 local function preview(node, src)
   local t = node:type()
-  if t == 'object' then return ('{%d}'):format(#members(node)) end
-  if t == 'array' then return ('[%d]'):format(#members(node)) end
-  return (vim.treesitter.get_node_text(node, src):sub(1, VALUE_MAX):gsub('%s+', ' '))
+  if t == 'object' or t == 'array' then
+    local n = #members(node)
+    return (t == 'object' and '{%d}' or '[%d]'):format(n), n
+  end
+  return (vim.treesitter.get_node_text(node, src):sub(1, VALUE_MAX):gsub('%s+', ' ')), nil
 end
 
 local function walk(node, depth, parent, out, src)
@@ -51,6 +53,8 @@ local function walk(node, depth, parent, out, src)
       local lnum, col = at:start()
       local path = key
       if parent then path = parent.path .. (is_object and '.' or '') .. key end
+      local text, count = '', nil
+      if value then text, count = preview(value, src) end
       local item = {
         lnum = lnum + 1,
         col = col + 1,
@@ -60,7 +64,8 @@ local function walk(node, depth, parent, out, src)
         parent = parent,
         path = path,
         kind = value and KINDS[value:type()],
-        text = value and preview(value, src) or '',
+        text = text,
+        count = count,
       }
       out[#out + 1] = item
       if item.kind == 'object' or item.kind == 'array' then
@@ -71,7 +76,7 @@ local function walk(node, depth, parent, out, src)
 end
 
 -- Rows in document order: { lnum, col, depth, key, index, parent, path, kind,
--- text }. Several top-level values (JSON lines) read as one array.
+-- text, count }. Several top-level values (JSON lines) read as one array.
 function M.items(bufnr)
   local ok, parser = pcall(vim.treesitter.get_parser, bufnr, 'json')
   if not ok or not parser then return {} end
