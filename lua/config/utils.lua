@@ -1372,6 +1372,12 @@ local function set_symbol_hl()
   vim.api.nvim_set_hl(0, 'TelescopeMakeSection', { fg = colors.orange, bold = true })
   vim.api.nvim_set_hl(0, 'TelescopeMakeTarget', { fg = colors.green })
   vim.api.nvim_set_hl(0, 'TelescopeMakeCall', { fg = colors.cyan })
+  -- JSON outline: keys and values as the json buffer paints them.
+  vim.api.nvim_set_hl(0, 'TelescopeJsonKey', { link = '@property.json' })
+  vim.api.nvim_set_hl(0, 'TelescopeJsonString', { link = '@string.json' })
+  vim.api.nvim_set_hl(0, 'TelescopeJsonNumber', { link = '@number.json' })
+  vim.api.nvim_set_hl(0, 'TelescopeJsonBoolean', { link = '@boolean.json' })
+  vim.api.nvim_set_hl(0, 'TelescopeJsonNull', { link = '@constant.builtin.json' })
 end
 set_symbol_hl()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = set_symbol_hl })
@@ -1497,11 +1503,24 @@ M.focus_symbol_at_cursor = focus_symbol_at_cursor
 -- Struct fields and enum variants swell the symbol list; hide them. Flip to true to show them.
 local SHOW_MEMBERS = false
 
+-- Row at or before the cursor by line and column, for outlines that keep
+-- several rows on one line. A cursor in the indent stands on the first one.
+local function focus_at_cursor_pos(opts)
+  local lnum, col = unpack(vim.api.nvim_win_get_cursor(0))
+  col = math.max(col + 1, vim.api.nvim_get_current_line():find('%S') or 1)
+  focus_entry(opts, function(entry, best)
+    if entry.lnum > lnum or (entry.lnum == lnum and entry.col > col) then return false end
+    return not best or entry.lnum > best.lnum
+        or (entry.lnum == best.lnum and entry.col > best.col)
+  end)
+end
+
 -- Jump-to-line picker over an outline parsed out of the buffer itself (no
 -- LSP for it here), starting on the row around the cursor.
-local function outline_picker(bufnr, items, entry_maker)
+local function outline_picker(bufnr, items, entry_maker, focus)
   local opts = {}
-  focus_symbol_at_cursor(opts)
+  focus = focus or focus_symbol_at_cursor
+  focus(opts)
   require('telescope.pickers').new(opts, {
     prompt_title = 'File structure',
     previewer = live_buffer_previewer(bufnr),
@@ -1512,7 +1531,7 @@ local function outline_picker(bufnr, items, entry_maker)
         local entry = require('telescope.actions.state').get_selected_entry()
         require('telescope.actions').close(prompt_bufnr)
         if entry then
-          vim.api.nvim_win_set_cursor(0, { entry.lnum, 0 })
+          vim.api.nvim_win_set_cursor(0, { entry.lnum, (entry.col or 1) - 1 })
           vim.cmd('normal! zz')
         end
       end)
@@ -1644,6 +1663,82 @@ local function make_outline(bufnr)
   end)
 end
 
+-- JSON rows: the key tree, then under a filter, where the tree is gone, each
+-- key with its parents mirrored after it like mirror_path.
+local JSON_KEY_MAX, JSON_PATH_MAX = 30, 40
+local JSON_VALUE_HL = {
+  string = 'TelescopeJsonString',
+  number = 'TelescopeJsonNumber',
+  boolean = 'TelescopeJsonBoolean',
+  null = 'TelescopeJsonNull',
+}
+
+-- An empty key is legal JSON (package-lock has one) and needs to show.
+local function json_label(it) return it.key == '' and '""' or it.key end
+
+-- `key\parent\...\root`, cut here so the styles stay inside the cell.
+local function json_path_cell(it, key_hl)
+  local text = json_label(it)
+  local style = { { { 0, #text }, key_hl } }
+  local p = it.parent
+  while p do
+    local at = #text
+    text = text .. PATH_ARROW .. json_label(p)
+    style[#style + 1] = { { at, at + #PATH_ARROW }, 'TelescopePathSep' }
+    style[#style + 1] = { { at + #PATH_ARROW, #text }, 'TelescopeResultsComment' }
+    p = p.parent
+  end
+  local cut = require('telescope.pickers.entry_display').truncate(text, JSON_PATH_MAX)
+  for _, s in ipairs(style) do
+    s[1] = { math.min(s[1][1], #cut), math.min(s[1][2], #cut) }
+  end
+  return { cut, function() return style end }
+end
+
+local function json_outline(bufnr)
+  local items = require('custom.json_outline').items(bufnr)
+  if #items == 0 then
+    vim.notify('No keys in this buffer', vim.log.levels.INFO)
+    return
+  end
+  -- Parents come before their children, so each chain width builds on one.
+  local chain_w, tree_w, path_w = {}, 0, 0
+  for _, it in ipairs(items) do
+    local w = vim.fn.strdisplaywidth(json_label(it))
+    chain_w[it] = w + (it.parent and 1 + chain_w[it.parent] or 0)
+    tree_w = math.max(tree_w, 2 * it.depth + w)
+    path_w = math.max(path_w, chain_w[it])
+  end
+  local function displayer(key_w)
+    return require('telescope.pickers.entry_display').create({
+      separator = ' ',
+      items = { { width = 5, right_justify = true }, { width = key_w + 1 }, { remaining = true } },
+    })
+  end
+  local tree_display = displayer(math.min(tree_w, JSON_KEY_MAX))
+  local path_display = displayer(math.min(path_w, JSON_PATH_MAX))
+  outline_picker(bufnr, items, function(it)
+    local scalar = JSON_VALUE_HL[it.kind] ~= nil
+    local key_hl = it.index and 'TelescopeResultsComment' or 'TelescopeJsonKey'
+    local value = { it.text, JSON_VALUE_HL[it.kind] or 'TelescopeResultsComment' }
+    local lnum = { tostring(it.lnum), 'TelescopeResultsLineNr' }
+    return {
+      value = it,
+      ordinal = scalar and it.path .. ' ' .. it.text or it.path,
+      lnum = it.lnum,
+      col = it.col,
+      -- Telescope redraws rows on every prompt change, so the form follows it.
+      display = function(_, picker)
+        local ok, prompt = pcall(picker._get_prompt, picker)
+        if ok and prompt ~= '' then
+          return path_display({ lnum, json_path_cell(it, key_hl), value })
+        end
+        return tree_display({ lnum, { ('  '):rep(it.depth) .. json_label(it), key_hl }, value })
+      end,
+    }
+  end, focus_at_cursor_pos)
+end
+
 -- File structure (Telescope). Rust only: prefix each symbol with a visibility
 -- marker read off the `pub` keyword on its source line.
 function M.document_symbols()
@@ -1651,6 +1746,10 @@ function M.document_symbols()
   local bufnr = vim.api.nvim_get_current_buf()
   if vim.bo[bufnr].filetype == 'markdown' then return markdown_outline(bufnr) end
   if vim.bo[bufnr].filetype == 'make' then return make_outline(bufnr) end
+  -- jsonc parses with the json parser.
+  if vim.bo[bufnr].filetype == 'json' or vim.bo[bufnr].filetype == 'jsonc' then
+    return json_outline(bufnr)
+  end
   -- nil key = no filter; icon-prefixed kind name matches how lsp_icons patched it.
   local icons = require('config.lsp_icons').icons
   local ignore_symbols = SHOW_MEMBERS and nil
