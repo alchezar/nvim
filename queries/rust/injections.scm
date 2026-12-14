@@ -289,25 +289,28 @@
 ; per line, and one injection per fragment loses the leading keyword of each -
 ; tree-sitter drops the first token of a statement it cannot complete.
 
-; format!(/* language=sql */ "...") or the tag on its own line inside the call
-((macro_invocation
-   (token_tree
-     [(line_comment) (block_comment)] @_tag
-     .
-     (string_literal) @injection.content))
+; The tag right before the string, wherever that sits: format!(/* language=sql */
+; "..."), a tuple or array element, the value of a block or a match arm. Call
+; arguments and bindings are left to their own patterns below, which also take a
+; method called on the string; matching them here too would inject it twice.
+((_
+   [(line_comment) (block_comment)] @_tag
+   .
+   (string_literal) @injection.content)
  (#lua-match? @_tag "language=sql")
+ (#not-has-parent? @_tag "arguments" "let_declaration" "const_item" "static_item")
  (#offset! @injection.content 0 1 0 -1)
  (#set! injection.include-children)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
-; format!(/* language=sql */ r"...")
-((macro_invocation
-   (token_tree
-     [(line_comment) (block_comment)] @_tag
-     .
-     (raw_string_literal (string_content) @injection.content)))
+; The same before a raw string: format!(/* language=sql */ r"...")
+((_
+   [(line_comment) (block_comment)] @_tag
+   .
+   (raw_string_literal (string_content) @injection.content))
  (#lua-match? @_tag "language=sql")
+ (#not-has-parent? @_tag "arguments" "let_declaration" "const_item" "static_item")
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
