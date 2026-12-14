@@ -402,6 +402,7 @@ end
 
 -- Rendered lines grouped by the source row they belong to: the header row also
 -- carries the top border, the delimiter row the middle one, the last row the bottom one.
+-- Second, the byte ranges concealed in each row, by the same index.
 local function build(buffer, item, src, inline_marks, width)
   local row_start, row_end = item.range.row_start, item.range.row_end
   local cache, parser = cache_for(buffer), nil
@@ -426,7 +427,7 @@ local function build(buffer, item, src, inline_marks, width)
   local rows, aligns, cols = shape.rows, shape.aligns, #shape.rows[1].cells
 
   local deco
-  local cells, natural = {}, {}
+  local cells, natural, hidden = {}, {}, {}
   for i = 1, cols do natural[i] = 0 end
   for k, row in ipairs(rows) do
     if not row.delimiter then
@@ -439,7 +440,11 @@ local function build(buffer, item, src, inline_marks, width)
           deco = decorations(buffer, parser, src, row_start, row_end,
             inline_marks and inline_marks(buffer, row_start, row_end))
         end
-        units = { widths = {} }
+        -- Every range something conceals in the raw row, cells or not.
+        units = { widths = {}, hidden = {} }
+        for _, c in ipairs(deco[row.row].conceals) do
+          units.hidden[#units.hidden + 1] = { c[1], math.min(c[2], #text) }
+        end
         for i, range in ipairs(row.cells) do
           -- A cell node keeps the blanks before its closing pipe; an empty one is all blanks.
           local raw = text:sub(range[1] + 1, range[2])
@@ -451,6 +456,7 @@ local function build(buffer, item, src, inline_marks, width)
         end
       end
       cache.cur[id], cells[k] = units, units
+      hidden[row.row - row_start + 1] = units.hidden
       for i = 1, cols do natural[i] = math.max(natural[i], units.widths[i] or 0) end
     end
   end
@@ -464,7 +470,7 @@ local function build(buffer, item, src, inline_marks, width)
   table.insert(groups[rows[1].row - row_start + 1], 1, border(B.tl, B.tj, B.tr, widths))
   local last = groups[rows[#rows].row - row_start + 1]
   last[#last + 1] = border(B.bl, B.bj, B.br, widths)
-  return groups
+  return groups, hidden
 end
 
 -- Width the wrapped continuations of a source row lose to 'breakindent'/'showbreak';
@@ -605,8 +611,28 @@ function M.render(buffer, item, win, inline_marks)
   local indent = break_indent(src[1], avail, win)
   -- Leading blanks already come back through 'breakindent'; the rest is quote markers.
   local prefix, prefix_w = quote_prefix(buffer, row_start, #src[1]:match('^%s*'), item.range.col_start)
-  local groups = build(buffer, item, src, inline_marks, avail - indent - prefix_w)
+  local groups, hidden = build(buffer, item, src, inline_marks, avail - indent - prefix_w)
   if not groups then return end
+
+  -- nvim 0.13 wraps a line by the text it shows, but the overlays sit on the
+  -- raw row's soft-wrap points. Conceal every hidden char to itself, so the
+  -- row under the box shows at its source width.
+  for k, ranges in pairs(hidden or {}) do
+    local text, done = src[k], {}
+    for _, r in ipairs(ranges) do
+      local c = r[1]
+      while c < r[2] do
+        local len = vim.str_utf_end(text, c + 1) + 1
+        if not done[c] then
+          done[c] = true
+          vim.api.nvim_buf_set_extmark(buffer, ns, row_start + k - 1, c, {
+            end_col = c + len, conceal = text:sub(c + 1, c + len), priority = 5000,
+          })
+        end
+        c = c + len
+      end
+    end
+  end
 
   -- Continuation screen rows already start past the break indent, so only the first
   -- screen row and hanging virt_lines take the pad; every line takes the quote prefix.

@@ -268,12 +268,13 @@ local pad_query = '(emphasis_delimiter) @full (backslash_escape) @first'
 
 -- A table scrolled sideways (leftcol > 0) shows raw, where hidden markup like '**'
 -- shortens the row and drifts the '|' columns. Conceal it to spaces instead: same
--- width, still invisible. Needs 'conceallevel' 2; table rows only.
-local function pad_concealed(buffer, raw)
+-- width, still invisible. Needs 'conceallevel' 2; table rows only. Under 'wrap'
+-- the table module keeps its rows at source width itself.
+local function pad_concealed(buffer, mode)
   vim.api.nvim_buf_clear_namespace(buffer, pad_ns, 0, -1)
 
   local ok, parser = pcall(vim.treesitter.get_parser, buffer, 'markdown')
-  if not raw or not ok or not parser then return end
+  if mode ~= 'scrolled' or not ok or not parser then return end
 
   local query = vim.treesitter.query.parse('markdown_inline', pad_query)
 
@@ -335,7 +336,7 @@ local function sync_raw(win, buffer)
   vim.w[win].markview_mode, vim.w[win].markview_width = mode, width
 
   vim.wo[win].conceallevel = raw and 2 or 3
-  pad_concealed(buffer, raw)
+  pad_concealed(buffer, mode)
   require('markview.actions').render(buffer)
 end
 
