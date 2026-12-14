@@ -42,4 +42,23 @@ T['the cursor line is raw, the rest aligned, and it follows the cursor'] = funct
   })
 end
 
+T['the raw cursor line keeps its column colors'] = function()
+  local file = vim.fn.tempname() .. '.csv'
+  vim.fn.writefile({ 'name,n', 'a long name,1', 'b,22' }, file)
+  child.cmd('edit ' .. file)
+  child.type_keys('j')
+  local marks = child.lua([[
+    vim.wait(200)
+    local ns = vim.api.nvim_create_namespace('csv_extmark')
+    local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 1, 0 }, { 1, -1 }, { details = true })) do
+      local d = m[4]
+      out[#out + 1] = { m[3], d.end_col or false, d.hl_group or false, d.virt_text ~= nil, d.conceal ~= nil }
+    end
+    table.sort(out, function(a, b) return a[1] < b[1] end)
+    return out
+  ]])
+  eq(marks, { { 0, 11, 'CsvViewCol0', false, false }, { 12, 13, 'CsvViewCol1', false, false } })
+end
+
 return T
