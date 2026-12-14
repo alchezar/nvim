@@ -60,8 +60,16 @@ T['SQL keyword'] = new_set({
     { 'comment before the statement', { 'let q = r"', '    -- the oldest first',
       '    SELECT id FROM users', '";' } },
     { 'placeholder as the second sign', { 'let q = r"SELECT $1::date";' } },
+    -- Fragments a query builder pushes, and a subquery in brackets. The sql
+    -- grammar cannot parse a leading FROM or UNION, tag or no tag, so a word
+    -- after it is checked.
+    { 'fragment opening with FROM', { 'qb.push(r"', '    FROM users u', '    JOIN teams t ON t.id = u.team_id',
+      '");' }, 'JOIN' },
+    { 'fragment opening with UNION', { 'qb.push(r"', '    UNION ALL', '    SELECT id FROM users', '");' },
+      'SELECT' },
+    { 'subquery in brackets', { 'const N: &str = r"(SELECT COUNT(*) FROM days d)";' } },
     -- Text that does not read as SQL takes an SQL spot or the tag.
-    { 'lowercase sqlx macro',           { 'let r = sqlx::query!("select id from users");' }, 'select' },
+    { 'lowercase sqlx macro', { 'let r = sqlx::query!("select id from users");' },    'select' },
     { 'lowercase sqlx function', { 'let n = sqlx::query_scalar("select count(*) from users");' },
       'select' },
     { 'tagged lowercase binding', { '// language=sql', 'let q = "select id from users";' }, 'select' },
@@ -79,11 +87,12 @@ end
 
 T['plain Rust string stays Rust'] = new_set({
   parametrize = {
-    { 'keyword alone in a macro', { 'println!("SELECT {}", id);' } },
-    { 'capitalized label',        { 'let t = "Update Trip";' },                                   'Update' },
-    { 'HTTP method',              { 'let m = "DELETE";' },                                        'DELETE' },
-    { 'message in a macro',       { 'assert!(ok, "UPDATE must not overwrite pending_delete");' }, 'UPDATE' },
-    { 'lowercase untagged',       { 'let q = "select id from users";' },                          'select' },
+    { 'keyword alone in a macro',  { 'println!("SELECT {}", id);' } },
+    { 'capitalized label',         { 'let t = "Update Trip";' },                                   'Update' },
+    { 'HTTP method',               { 'let m = "DELETE";' },                                        'DELETE' },
+    { 'message in a macro',        { 'assert!(ok, "UPDATE must not overwrite pending_delete");' }, 'UPDATE' },
+    { 'lowercase untagged',        { 'let q = "select id from users";' },                          'select' },
+    { 'keyword alone in brackets', { 'let t = "(FROM)";' },                                        'FROM' },
   },
 })
 
