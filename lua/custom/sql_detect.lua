@@ -5,10 +5,12 @@
 
 local M = {}
 
--- Words a statement opens with. Uppercase only, since labels and prose in
--- code start with 'Update', 'Delete', 'commit' and the like.
+-- Words a statement opens with, and the fragments a query builder pushes
+-- (FROM ..., UNION ALL ...). Uppercase only, since labels and prose in code
+-- start with 'Update', 'Delete', 'commit' and the like.
 M.first = {
   'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE', 'WITH', 'VALUES',
+  'FROM', 'UNION',
   'CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'COMMENT', 'GRANT', 'REVOKE',
   'DO', 'CALL', 'EXPLAIN', 'ANALYZE', 'VACUUM', 'REFRESH', 'COPY', 'LOCK',
   'BEGIN', 'SET', 'RESET', 'SHOW', 'LISTEN', 'NOTIFY',
@@ -37,13 +39,16 @@ local first, second = set(M.first), set(M.second)
 -- Whether `text`, a string literal with or without its quotes, reads as SQL.
 function M.is_sql(text)
   local body = text:gsub('^r?#*"', '', 1)
-  -- Blank lines and whole-line `--` comments may come before the statement.
+  -- Blank lines, whole-line `--` comments and the brackets of a subquery,
+  -- as in `(SELECT COUNT(*) ...`, may come before the first word.
   local pos = 1
   repeat
     local moved = false
     local _, e = body:find('^%s+', pos)
     if e then pos, moved = e + 1, true end
     _, e = body:find('^%-%-[^\n]*', pos)
+    if e then pos, moved = e + 1, true end
+    _, e = body:find('^%(+', pos)
     if e then pos, moved = e + 1, true end
   until not moved
 
