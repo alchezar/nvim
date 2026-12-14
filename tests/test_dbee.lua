@@ -138,6 +138,31 @@ T['running the line under the cursor in the editor shows its result'] = function
   eq(floats(), { shown = { 'Query result', 'SQL editor' }, focus = 'Query result' })
 end
 
+-- nvim 0.13 dropped BufModifiedSet, which the drawer's dot rests on.
+T['the drawer marks an edited note and clears the mark on write'] = function()
+  open_ui()
+  local got = child.lua([[
+    local layout = require('plugins.dbee').layout
+    local function dots()
+      local buf = vim.api.nvim_win_get_buf(layout.drawer_win)
+      local n = 0
+      for _, l in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+        if l:find('●', 1, true) then n = n + 1 end
+      end
+      return n
+    end
+    require('plugins.dbee').show_editor()
+    local before = dots()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'SELECT 1;' })
+    vim.wait(1000, function() return dots() > 0 end)
+    local edited = dots()
+    vim.cmd('silent write')
+    vim.wait(1000, function() return dots() == 0 end)
+    return { before, edited, dots() }
+  ]])
+  eq(got, { 0, 1, 0 })
+end
+
 T['running with no connection only warns'] = function()
   child.lua('vim.cmd.cd(...)', { vim.fn.tempname():match('.*/') })
   child.lua([[
