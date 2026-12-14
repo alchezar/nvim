@@ -24,6 +24,9 @@ function H.new_child()
       if ts then
         vim.opt.rtp:prepend(pack .. '/nvim-treesitter/runtime')
         vim.opt.rtp:prepend(site)
+        -- The config's rust injections call #sql-like?, which
+        -- plugins/treesitter registers in real use.
+        require('custom.sql_detect')
       end
       for _, p in ipairs(plugins) do
         vim.opt.rtp:prepend(pack .. '/' .. p)

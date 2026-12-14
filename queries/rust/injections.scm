@@ -109,6 +109,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -124,6 +125,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -138,6 +140,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -152,6 +155,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -167,6 +171,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -179,6 +184,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -190,6 +196,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -201,6 +208,7 @@
    "query" "query_as" "query_scalar"
    "query_with" "query_as_with" "query_scalar_with"
    "raw_sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -217,6 +225,7 @@
       (raw_string_literal (string_content) @injection.content)]))
  (#eq? @_type "QueryBuilder")
  (#eq? @_new "new")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -230,6 +239,7 @@
       (raw_string_literal (string_content) @injection.content)]))
  (#eq? @_type "QueryBuilder")
  (#eq? @_new "new")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -245,6 +255,7 @@
       (raw_string_literal (string_content) @injection.content)]))
  (#eq? @_type "QueryBuilder")
  (#eq? @_new "new")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -278,39 +289,80 @@
  (#set! injection.priority 110))
 
 ; ------------------------------------------------------------------------------
-; `language=sql` tag: SQL that is built rather than handed to a query macro.
-; Same marker JetBrains IDEs read. Inside a macro call the tag must sit within
-; the parentheses - that is what the rust catch-all below tests for to leave the
-; string alone; on a binding it goes either on the line above or between the `=`
-; and the string, where a wrapped signature puts it.
+; Any string that reads as SQL, tagged or not (custom/sql_detect): an
+; uppercase statement keyword first, then a second sign of SQL. A string in a
+; macro body is left to the sqlx macro patterns above, or to the rust tree the
+; catch-all below parses that body into, where this pattern meets it again.
+; Every pattern that names an SQL spot outside a macro body skips such a string
+; (#not-sql-like?), since nvim injects a string twice when two patterns match.
+((raw_string_literal (string_content) @injection.content)
+ (#not-has-ancestor? @injection.content "token_tree")
+ (#sql-like? @injection.content)
+ (#set! injection.language "sql")
+ (#set! injection.priority 110))
+
+((string_literal) @injection.content
+ (#not-has-ancestor? @injection.content "token_tree")
+ (#sql-like? @injection.content)
+ (#offset! @injection.content 0 1 0 -1)
+ (#set! injection.include-children)
+ (#set! injection.language "sql")
+ (#set! injection.priority 110))
+
+; ------------------------------------------------------------------------------
+; `language=sql` tag: SQL the text alone does not give away, such as lowercase
+; or a fragment. Same marker JetBrains IDEs read. Inside a macro call the tag
+; must sit within the parentheses - that is what the rust catch-all below tests
+; for to leave the string alone; on a binding it goes either on the line above
+; or between the `=` and the string, where a wrapped signature puts it.
 ;
 ; A plain `"..."` is captured whole and trimmed by `#offset!` rather than through
 ; its (string_content): a `\` line continuation splits that content into one node
 ; per line, and one injection per fragment loses the leading keyword of each -
 ; tree-sitter drops the first token of a statement it cannot complete.
 
-; The tag right before the string, wherever that sits: format!(/* language=sql */
-; "..."), a tuple or array element, the value of a block or a match arm. Call
-; arguments and bindings are left to their own patterns below, which also take a
-; method called on the string; matching them here too would inject it twice.
-((_
+; In a macro body the tag is what keeps the catch-all below off it, so the tag
+; always injects there: format!(/* language=sql */ "..."), nested brackets too.
+((token_tree
    [(line_comment) (block_comment)] @_tag
    .
    (string_literal) @injection.content)
  (#lua-match? @_tag "language=sql")
- (#not-has-parent? @_tag "arguments" "let_declaration" "const_item" "static_item")
  (#offset! @injection.content 0 1 0 -1)
  (#set! injection.include-children)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
-; The same before a raw string: format!(/* language=sql */ r"...")
+((token_tree
+   [(line_comment) (block_comment)] @_tag
+   .
+   (raw_string_literal (string_content) @injection.content))
+ (#lua-match? @_tag "language=sql")
+ (#set! injection.language "sql")
+ (#set! injection.priority 110))
+
+; The tag right before the string anywhere else: a tuple or array element, the
+; value of a block or a match arm. Call arguments and bindings are left to their
+; own patterns below, which also take a method called on the string.
+((_
+   [(line_comment) (block_comment)] @_tag
+   .
+   (string_literal) @injection.content)
+ (#lua-match? @_tag "language=sql")
+ (#not-has-parent? @_tag "token_tree" "arguments" "let_declaration" "const_item" "static_item")
+ (#not-sql-like? @injection.content)
+ (#offset! @injection.content 0 1 0 -1)
+ (#set! injection.include-children)
+ (#set! injection.language "sql")
+ (#set! injection.priority 110))
+
 ((_
    [(line_comment) (block_comment)] @_tag
    .
    (raw_string_literal (string_content) @injection.content))
  (#lua-match? @_tag "language=sql")
- (#not-has-parent? @_tag "arguments" "let_declaration" "const_item" "static_item")
+ (#not-has-parent? @_tag "token_tree" "arguments" "let_declaration" "const_item" "static_item")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -326,6 +378,7 @@
  (#lua-match? @_tag "language=sql")
  (#offset! @injection.content 0 1 0 -1)
  (#set! injection.include-children)
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -338,6 +391,7 @@
       function: (field_expression
         value: (raw_string_literal (string_content) @injection.content)))])
  (#lua-match? @_tag "language=sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -356,6 +410,7 @@
  (#lua-match? @_tag "^//%s*language=sql")
  (#offset! @injection.content 0 1 0 -1)
  (#set! injection.include-children)
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -371,6 +426,7 @@
     (const_item value: (raw_string_literal (string_content) @injection.content))
     (static_item value: (raw_string_literal (string_content) @injection.content))])
  (#lua-match? @_tag "^//%s*language=sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -389,6 +445,7 @@
  (#lua-match? @_tag "language=sql")
  (#offset! @injection.content 0 1 0 -1)
  (#set! injection.include-children)
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 
@@ -402,6 +459,7 @@
   (const_item (_) @_tag . value: (raw_string_literal (string_content) @injection.content))
   (static_item (_) @_tag . value: (raw_string_literal (string_content) @injection.content))]
  (#lua-match? @_tag "language=sql")
+ (#not-sql-like? @injection.content)
  (#set! injection.language "sql")
  (#set! injection.priority 110))
 

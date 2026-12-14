@@ -7,6 +7,10 @@ for _, lang in ipairs({ 'sql', 'lua' }) do
   pcall(vim.treesitter.language.add, lang)
 end
 
+-- queries/rust/injections.scm calls #sql-like?, and a query with an unknown
+-- predicate errors on every match, so it is registered before any buffer.
+require('custom.sql_detect')
+
 vim.api.nvim_create_autocmd('FileType', {
   callback = function(args)
     pcall(vim.treesitter.start, args.buf)
