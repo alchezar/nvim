@@ -39,6 +39,16 @@ T['SQL keyword'] = new_set({
     { 'tagged plain receiver', { 'qb.push(/* language=sql */ "SELECT id FROM users".to_owned());' } },
     { 'tagged let receiver',   { '// language=sql', 'let q = r"SELECT id FROM users".to_string();' } },
     { 'wrapped let receiver',  { 'let q =', '    // language=sql', '    "SELECT id FROM users".to_string();' } },
+    -- The tag right above a string the binding, call and macro forms do not
+    -- reach: the value of a block or a match arm, a tuple element.
+    { 'tagged block value', { 'let q = match m {', '    A => {', '        // language=sql',
+      '        r"SELECT id FROM users"', '    }', '};' } },
+    { 'tagged match arm', { 'let q = match m {', '    A =>', '        // language=sql',
+      '        "SELECT id FROM users",', '};' } },
+    { 'tagged tuple element', { 'let c = [(', '    "case",', '    // language=sql',
+      '    r"SELECT id FROM users",', ')];' } },
+    { 'tagged nested macro', { 'let c = vec![(', '    "case",', '    // language=sql',
+      '    r"SELECT id FROM users",', ')];' } },
   },
 })
 
