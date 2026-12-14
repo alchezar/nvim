@@ -62,6 +62,91 @@ T['a file renamed since the base diffs against its old name'] = function()
   eq(hunks_after_review(dir, dir .. '/b.txt'), { 'change:3' })
 end
 
+-- A repo whose last commit changes line 2 of a.txt and c.txt. `name` goes
+-- into the files so two repos made in the same second get different hashes.
+local function repo(name)
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp, 'p')
+  local dir = vim.uv.fs_realpath(tmp) or tmp
+  git(dir, 'init', '-q')
+  vim.fn.writefile({ name, 'two', 'three' }, dir .. '/a.txt')
+  vim.fn.writefile({ name, 'two' }, dir .. '/c.txt')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-q', '-m', 'base')
+  vim.fn.writefile({ name, 'TWO', 'three' }, dir .. '/a.txt')
+  vim.fn.writefile({ name, 'TWO' }, dir .. '/c.txt')
+  git(dir, 'commit', '-q', '-am', 'edit')
+  return dir
+end
+
+-- Opens `file` of `dir` from that dir, as the auto-cd does, and returns its
+-- buffer once gitsigns tracks it (or gives up on it).
+local function open(dir, file)
+  child.lua('vim.cmd.cd(...)', { dir })
+  child.cmd('edit ' .. dir .. '/' .. file)
+  return child.lua([[
+    local buf = vim.api.nvim_get_current_buf()
+    vim.wait(3000, function() return require('gitsigns.cache').cache[buf] ~= nil end)
+    return buf
+  ]])
+end
+
+-- Hunks of `buf` as `type:start`, after waiting for them to become `want`.
+local function wait_hunks(buf, want)
+  return child.lua([[
+    local buf, want = ...
+    local function get()
+      local hunks = require('gitsigns').get_hunks(buf) or {}
+      return vim.tbl_map(function(h) return h.type .. ':' .. h.added.start end, hunks)
+    end
+    vim.wait(3000, function() return vim.deep_equal(get(), want) end)
+    return get()
+  ]], { buf, want })
+end
+
+local function toggle(base)
+  child.lua('require("custom.branch_review").toggle(...)', { base })
+end
+
+-- The review set one base on every buffer, but the fork point exists only in
+-- its own repo. gitsigns stopped at the first buffer of another repo, and the
+-- buffers after it kept diffing against the index.
+T['a buffer of another repo does not stop the review'] = function()
+  local a, b = repo('a'), repo('b')
+  vim.fn.writefile({ 'b', 'TWO', 'THREE' }, b .. '/a.txt')
+  local b_buf = open(b, 'a.txt')
+  local a_buf = open(a, 'a.txt')
+  toggle('HEAD~1')
+  eq({ wait_hunks(a_buf, { 'change:2' }), wait_hunks(b_buf, { 'change:3' }) },
+    { { 'change:2' }, { 'change:3' } })
+end
+
+-- gitsigns defers updates of hidden buffers until they show again, so each
+-- buffer is checked on screen.
+local function shown_hunks(buf, want)
+  child.cmd('buffer ' .. buf)
+  return wait_hunks(buf, want)
+end
+
+-- The base used to stay global, so a file of another repo opened during the
+-- review got the unknown fork point and gitsigns skipped it.
+T['files opened during the review diff against the base of their own repo'] = function()
+  local a, b = repo('a'), repo('b')
+  vim.fn.writefile({ 'b', 'TWO', 'THREE' }, b .. '/a.txt')
+  local a_buf = open(a, 'a.txt')
+  toggle('HEAD~1')
+  local c_buf = open(a, 'c.txt')
+  local b_buf = open(b, 'a.txt')
+  local on = { shown_hunks(b_buf, { 'change:3' }), shown_hunks(c_buf, { 'change:2' }) }
+  toggle(nil)
+  local off = {
+    shown_hunks(c_buf, {}),
+    shown_hunks(a_buf, {}),
+    shown_hunks(b_buf, { 'change:3' }),
+  }
+  eq({ on, off }, { { { 'change:3' }, { 'change:2' } }, { {}, {}, { 'change:3' } } })
+end
+
 -- A repo on branch `feat`, forked from main. Its first commit changes
 -- src/b.txt, its second a.txt, and c.txt is untracked. Returns the dir and
 -- the hash of the first commit.
