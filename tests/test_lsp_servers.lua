@@ -126,7 +126,7 @@ T['a pull refresh gone from nvim is reported, once'] = function()
   child.lua([[
     _G.errors = {}
     vim.notify = function(msg, level) if level == vim.log.levels.ERROR then table.insert(_G.errors, msg) end end
-    vim.lsp.diagnostic._refresh = nil
+    require('vim.lsp._capability').all.diagnostics = nil
   ]])
   child.cmd('edit ' .. dir .. '/b.rs')
   child.cmd('edit ' .. dir .. '/a.rs')

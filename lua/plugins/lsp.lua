@@ -324,16 +324,29 @@ local function warn_pull_broken(reason)
   end)
 end
 
+-- Since 0.13 the pull lives in the private Diagnostics capability (0.12 had
+-- vim.lsp.diagnostic._refresh). A nvim upgrade may rename or reshape it.
+local function pull_diagnostics(buf)
+  local ok, capability = pcall(require, 'vim.lsp._capability')
+  local diagnostics = ok and type(capability.all) == 'table' and capability.all.diagnostics
+  if not (diagnostics and type(diagnostics.active) == 'table' and type(diagnostics.refresh) == 'function') then
+    return warn_pull_broken('vim.lsp._capability.all.diagnostics is gone')
+  end
+  local provider = diagnostics.active[buf]
+  if not provider then return end
+  if type(provider.client_state) ~= 'table' then
+    return warn_pull_broken('diagnostics provider has no client_state')
+  end
+  for client_id, state in pairs(provider.client_state) do
+    if state.pull_kind == 'document' then provider:refresh(client_id) end
+  end
+end
+
 vim.api.nvim_create_autocmd('BufEnter', {
   callback = function(args)
     if pull_broken then return end
     if #vim.lsp.get_clients({ bufnr = args.buf, method = 'textDocument/diagnostic' }) == 0 then return end
-    -- vim.lsp.diagnostic._refresh is private; a nvim upgrade may rename or reshape it.
-    local refresh = vim.lsp.diagnostic._refresh
-    if type(refresh) ~= 'function' then
-      return warn_pull_broken('vim.lsp.diagnostic._refresh is gone')
-    end
-    local ok, err = pcall(refresh, args.buf)
+    local ok, err = pcall(pull_diagnostics, args.buf)
     if not ok then warn_pull_broken(tostring(err)) end
   end,
 })
