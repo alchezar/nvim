@@ -675,6 +675,9 @@ end
 -- and the Neovide cursor color. Same captures, searched in one column only.
 function M.limit_captures_at_pos()
   local ts = vim.treesitter
+  -- nvim 0.13 searches one column itself (get_captures), and its results
+  -- carry node ranges this copy lacks.
+  if ts.get_captures then return end
   ---@diagnostic disable-next-line: duplicate-set-field
   ts.get_captures_at_pos = function(buf, row, col)
     if buf == nil or buf == 0 then buf = vim.api.nvim_get_current_buf() end
