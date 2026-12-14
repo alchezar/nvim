@@ -1,7 +1,9 @@
 -- Branch review mode: see everything changed since the branch forked from its base
 -- (committed + working + untracked), not just the working tree. Toggle :ReviewMode [base].
---   gutter signs  - gitsigns base switched to the fork point, so committed branch changes
---                   show as hunks in normal buffers; no diff window, no line backgrounds.
+--   gutter signs  - gitsigns base switched to the fork point in the
+--                   reviewed repo's buffers, so committed branch changes
+--                   show as hunks; other repos keep the index. No diff
+--                   window, no line backgrounds.
 --   tree marks    - changed file names tinted; a folder holding a change is tinted too,
 --                   so a change inside a collapsed dir is still visible.
 --   rename patch  - gitsigns cannot resolve the base blob of a file renamed since the base;
@@ -18,6 +20,10 @@ local ns = vim.api.nvim_create_namespace('branch_review_tree')
 M.active = false
 ---@type table<string, true>
 M.changed = {} -- set: absolute path -> true, for every path that differs from the base
+---@type string?
+M.root = nil   -- toplevel of the reviewed repo
+---@type string?
+M.sha = nil    -- fork point its buffers diff against
 
 vim.api.nvim_set_hl(0, 'BranchReviewFile', { fg = theme.purple, bold = true })
 vim.api.nvim_set_hl(0, 'BranchReviewFolder', { fg = theme.purple })
@@ -44,8 +50,13 @@ local function default_base()
   return nil
 end
 
+---@class BranchReviewSnapshot
+---@field root string
+---@field sha string
+---@field set table<string, true>
+
 -- Resolve the fork point and collect every path differing from it.
----@return { sha: string, set: table<string, true> }? result, string? err
+---@return BranchReviewSnapshot? result, string? err
 local function compute(base)
   local root = repo_root()
   if not root then return nil, 'not a git repository' end
@@ -58,7 +69,7 @@ local function compute(base)
   for _, rel in ipairs(git({ 'ls-files', '--others', '--exclude-standard' }) or {}) do
     set[root .. '/' .. rel] = true
   end
-  return { sha = mb[1], set = set }
+  return { root = vim.fs.normalize(root), sha = mb[1], set = set }
 end
 
 -- Map a user argument to the exclusive diff base, plus a label for messages.
@@ -123,6 +134,55 @@ local function repaint_all()
   vim.api.nvim_exec_autocmds('User', { pattern = 'BranchReviewChanged', modeline = false })
 end
 
+-- Toplevel of the repo gitsigns tracks a buffer in; nil once its object closed.
+local function toplevel(bcache)
+  local repo = bcache.git_obj and bcache.git_obj.repo
+  return repo and vim.fs.normalize(repo.toplevel)
+end
+
+-- A global base fails in other repos, where the sha is unknown, and gitsigns
+-- stops at the first such buffer, so each buffer gets its own.
+local function set_base(buf, base)
+  if not vim.api.nvim_buf_is_loaded(buf) then return end
+  vim.api.nvim_buf_call(buf, function()
+    require('gitsigns').change_base(base, false, function(err)
+      if not err then return end
+      vim.schedule(function()
+        local name = vim.api.nvim_buf_get_name(buf)
+        vim.notify(('Branch review: %s: %s'):format(name, err), vim.log.levels.WARN)
+      end)
+    end)
+  end)
+end
+
+-- Base the reviewed repo's buffers; those of `old_root` go back to the index.
+local function rebase_all(old_root)
+  for buf, bcache in pairs(require('gitsigns.cache').cache) do
+    local top = toplevel(bcache)
+    if M.active and top == M.root then
+      set_base(buf, M.sha)
+    elseif top and top == old_root then
+      set_base(buf, nil)
+    end
+  end
+end
+
+-- A buffer attached during the review starts on the index. Only such buffers
+-- are moved, so another base set by hand stays.
+vim.api.nvim_create_autocmd('User', {
+  group = vim.api.nvim_create_augroup('branch_review', { clear = true }),
+  pattern = 'GitSignsUpdate',
+  callback = function(ev)
+    local buf = ev.data and ev.data.buffer
+    if not M.active or not buf then return end
+    local bcache = require('gitsigns.cache').cache[buf]
+    if not bcache or bcache.git_obj.revision or toplevel(bcache) ~= M.root then return end
+    vim.schedule(function()
+      if M.active then set_base(buf, M.sha) end
+    end)
+  end,
+})
+
 -- Re-apply on every tree render so the marks survive reloads.
 require('nvim-tree.api').events.subscribe('TreeRendered', function(payload)
   paint(payload and payload.bufnr)
@@ -130,10 +190,10 @@ end)
 
 -- No base while active = turn off. A base (explicit or default) turns on / re-snapshots.
 function M.toggle(base)
-  local gs = require('gitsigns')
+  local old_root = M.root
   if M.active and not base then
-    M.active, M.changed = false, {}
-    gs.change_base(nil, true)
+    M.active, M.changed, M.root, M.sha = false, {}, nil, nil
+    rebase_all(old_root)
     repaint_all()
     vim.notify('Branch review off', vim.log.levels.INFO)
     return
@@ -152,8 +212,8 @@ function M.toggle(base)
     return
   end
 
-  M.active, M.changed = true, result.set
-  gs.change_base(result.sha, true)
+  M.active, M.changed, M.root, M.sha = true, result.set, result.root, result.sha
+  rebase_all(old_root)
   repaint_all()
   local n = vim.tbl_count(result.set)
   vim.notify(('Branch review vs %s - %d changed file%s'):format(label, n, n == 1 and '' or 's'), vim.log.levels.INFO)
