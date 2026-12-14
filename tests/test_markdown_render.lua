@@ -271,6 +271,43 @@ T['emoji with VS16 keeps the border straight'] = function()
   for _, r in ipairs(rows) do eq(r, rows[1]) end
 end
 
+-- Box rows that do not start with a box piece, i.e. raw text showing through.
+local function leaks(rows)
+  local out, inside = {}, false
+  for _, row in ipairs(rows) do
+    inside = inside or row:find('╭', 1, true) ~= nil
+    if inside and not vim.list_contains({ '╭', '├', '│', '╰' }, vim.fn.strcharpart(row, 0, 1)) then
+      out[#out + 1] = row
+    end
+    if row:find('╰', 1, true) then break end
+  end
+  return out
+end
+
+-- nvim 0.13 wraps a line by the text it shows, so the link markup the
+-- highlighter hides, and '/', '-', '.' in its target, moved the raw row's
+-- soft-wrap points away from the ones the box's overlays sit on.
+local LINKED = '| [Write up all six phases and the points](backlog/002_six-phases.and/dec11.md)'
+    .. " | Kos's phase list and the questions left open |"
+
+T['a link in a wrapped row stays inside the box'] = function()
+  open({ '| Task | Purpose |', '| --- | --- |', LINKED, '', 'after' })
+  local rows = screen()
+  eq({ leaks(rows), has(rows, 'points'), has(rows, 'questions') }, { {}, true, true })
+end
+
+-- The rows' hidden markup used to be fixed up only when the mode or the width
+-- changed, so a row edited into a link kept the highlighter's conceal.
+T['a link edited into a row stays inside the box'] = function()
+  open({ '| Task | Purpose |', '| --- | --- |', '| plain | text |', '', 'after' })
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { LINKED })
+  -- A headless child has no main loop pass to fire it on its own.
+  child.lua([[vim.api.nvim_exec_autocmds('TextChanged', { buffer = 0 })]])
+  -- markview repaints on a debounce timer.
+  local rows = wait_screen(function(r) return boxed(r) and #leaks(r) == 0 end)
+  eq({ leaks(rows), has(rows, 'points'), has(rows, 'questions') }, { {}, true, true })
+end
+
 -- Before 53d039a, without wrap markview sized the column with the link's hidden
 -- label, leaving the cell padded far too wide.
 T['reference link width without wrap'] = function()
