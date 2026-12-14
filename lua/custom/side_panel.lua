@@ -53,7 +53,7 @@ function M.open()
   local back = vim.api.nvim_get_current_win()
   vim.cmd('botright vsplit')
   win = vim.api.nvim_get_current_win()
-  vim.api.nvim_win_set_width(win, PANEL_WIDTH)
+  vim.api.nvim_win_resize(win, PANEL_WIDTH, -1)
   vim.wo[win].number, vim.wo[win].relativenumber, vim.wo[win].signcolumn = false, false, 'no'
   vim.wo[win].winfixwidth = true
   vim.wo[win].list, vim.wo[win].spell = false, false

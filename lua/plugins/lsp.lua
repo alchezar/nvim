@@ -40,7 +40,7 @@ vim.g.rustaceanvim = {
 -- Keep only hits whose flagged text actually contains `::` (the segments rustc says to remove).
 local function unused_qual_actionable(uri, d)
   local r = d.range
-  local bufnr = vim.uri_to_bufnr(uri)
+  local bufnr = vim.uri.to_buf(uri)
   vim.fn.bufload(bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, r.start.line, r['end'].line + 1, false)
   if not lines[1] then return true end
@@ -179,11 +179,12 @@ vim.lsp.config('basedpyright', {
   before_init = function(params, config)
     local root = params.workspaceFolders
         and params.workspaceFolders[1]
-        and vim.uri_to_fname(params.workspaceFolders[1].uri)
+        and vim.uri.to_fname(params.workspaceFolders[1].uri)
         or vim.fn.getcwd()
     local py = find_project_python(root)
     if py then
-      config.settings.python.pythonPath = py
+      local python = config.settings.python --[[@as table]]
+      python.pythonPath = py
     end
   end,
 })
@@ -253,7 +254,7 @@ vim.lsp.config('lua_ls', {
         return
       end
     end
-    client.config.settings.Lua = vim.tbl_deep_extend('force', client.config.settings.Lua, {
+    client.config.settings.Lua = vim.tbl_deep_extend('force', client.config.settings.Lua --[[@as table]], {
       runtime = { version = 'LuaJIT' },
       -- Pull in Neovim's API + plugin runtime so `vim`, vim.api, etc. resolve.
       workspace = {

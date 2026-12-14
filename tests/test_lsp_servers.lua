@@ -55,7 +55,7 @@ local function python(dir, venv)
     local dir, venv = ...
     vim.env.VIRTUAL_ENV = venv
     local config = { settings = { python = {} } }
-    vim.lsp.config.basedpyright.before_init({ workspaceFolders = { { uri = vim.uri_from_fname(dir) } } }, config)
+    vim.lsp.config.basedpyright.before_init({ workspaceFolders = { { uri = vim.uri.from_fname(dir) } } }, config)
     return config.settings.python.pythonPath or false
   ]], { dir, venv or vim.NIL })
 end

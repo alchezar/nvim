@@ -35,7 +35,7 @@ end
 T['clangd switches a source to its header'] = function()
   local dir = project({ ['a.cpp'] = { 'int a;' }, ['a.h'] = { 'extern int a;' } })
   child.cmd('edit ' .. dir .. '/a.cpp')
-  H.start_fake_lsp(child, { ['textDocument/switchSourceHeader'] = vim.uri_from_fname(dir .. '/a.h') }, {}, 'clangd')
+  H.start_fake_lsp(child, { ['textDocument/switchSourceHeader'] = vim.uri.from_fname(dir .. '/a.h') }, {}, 'clangd')
   eq(after('switch_source_header'), { 'a.h', 1 })
 end
 
@@ -66,8 +66,8 @@ T['gI finds a trait in another file through workspace symbols'] = function()
   local at = { start = { line = 1, character = 0 }, ['end'] = { line = 1, character = 5 } }
   H.start_fake_lsp(child, {
     ['workspace/symbol'] = {
-      { name = 'Shape', kind = 13, location = { uri = vim.uri_from_fname(dir .. '/impls.rs'), range = at } },
-      { name = 'Shape', kind = 11, location = { uri = vim.uri_from_fname(dir .. '/shapes.rs'), range = at } },
+      { name = 'Shape', kind = 13, location = { uri = vim.uri.from_fname(dir .. '/impls.rs'), range = at } },
+      { name = 'Shape', kind = 11, location = { uri = vim.uri.from_fname(dir .. '/shapes.rs'), range = at } },
     }
   }, { workspaceSymbolProvider = true })
   child.api.nvim_win_set_cursor(0, { 2, 8 })

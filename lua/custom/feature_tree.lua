@@ -576,7 +576,7 @@ function M.open()
 
   -- Land on the currently edited file; else the first feature.
   local target = reveal(state, ctx_buf and vim.api.nvim_buf_get_name(ctx_buf) or '')
-  pcall(vim.api.nvim_win_set_height, win, math.floor(col_height / 3)) -- 1/3 panel, 2/3 tree
+  pcall(vim.api.nvim_win_resize, win, -1, math.floor(col_height / 3)) -- 1/3 panel, 2/3 tree
   vim.api.nvim_win_set_cursor(win, { target or 1, 0 })
   if target then vim.api.nvim_win_call(win, function() vim.cmd('normal! zz') end) end
 

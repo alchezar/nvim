@@ -32,7 +32,7 @@ local function kept(lines, ranges)
       }
     end
     vim.lsp.handlers['textDocument/publishDiagnostics'](nil,
-      { uri = vim.uri_from_bufnr(0), diagnostics = diags }, { client_id = client.id, method = 'textDocument/publishDiagnostics' })
+      { uri = vim.uri.from_buf(0), diagnostics = diags }, { client_id = client.id, method = 'textDocument/publishDiagnostics' })
     local out = {}
     for _, d in ipairs(vim.diagnostic.get(0)) do out[#out + 1] = d.lnum .. ':' .. d.col end
     table.sort(out)

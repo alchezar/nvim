@@ -22,7 +22,7 @@ local function rust(lines, hovers)
   -- The server is asked by the resolved path, /private/var on macOS.
   local file = assert(vim.uv.fs_realpath(tmp))
   child.cmd('edit ' .. file)
-  local uri = vim.uri_from_fname(file)
+  local uri = vim.uri.from_fname(file)
   -- An empty hover stands for none; a null would not survive the trip.
   local function reply(md) return { contents = { kind = 'markdown', value = md or '' } } end
   local responses = { ['textDocument/hover'] = reply() }

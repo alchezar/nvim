@@ -55,7 +55,7 @@ local function project()
     sym('checks', K.Function, 8, 9),
     sym('helper', K.Function, 10, 10),
   }
-  local uri = vim.uri_from_fname(dir .. '/src/lib.rs')
+  local uri = vim.uri.from_fname(dir .. '/src/lib.rs')
   local function info(name, kind, line)
     return { name = name, kind = kind, location = { uri = uri, range = span(line, line) } }
   end

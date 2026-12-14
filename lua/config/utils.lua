@@ -148,7 +148,7 @@ function M.switch_source_header()
         vim.notify('No matching source/header file', vim.log.levels.INFO)
         return
       end
-      vim.cmd.edit(vim.uri_to_fname(result))
+      vim.cmd.edit(vim.uri.to_fname(result))
     end, 0)
 end
 
@@ -350,7 +350,7 @@ local function pick_type_targets(locations)
     local range = loc.targetSelectionRange or loc.range
     if uri and range then
       local target = { uri = uri, position = range.start }
-      local fname = vim.uri_to_fname(uri)
+      local fname = vim.uri.to_fname(uri)
       if fname:find('/lib/rustlib/src/rust/library/', 1, true) then
         local ok, file = pcall(vim.fn.readfile, fname, '', range.start.line + 1)
         target.name = ok and (file[#file] or ''):sub(range.start.character + 1):match('^[%w_]+')
@@ -637,7 +637,7 @@ function M.go_to_interface()
       vim.notify('Workspace symbol had no location', vim.log.levels.WARN)
       return
     end
-    vim.cmd('edit ' .. vim.fn.fnameescape(vim.uri_to_fname(loc.uri)))
+    vim.cmd('edit ' .. vim.fn.fnameescape(vim.uri.to_fname(loc.uri)))
     jump_to_method_in_buffer(loc.range.start.line + 1)
   end, 0)
 end

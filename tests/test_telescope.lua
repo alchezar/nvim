@@ -24,7 +24,7 @@ local function project(method, cap)
   vim.fn.writefile({ 'fn f(mut x: u8) -> u8 {', '    x = 1;', '    x', '}' }, dir .. '/src/a.rs')
   child.lua('vim.cmd.cd(...)', { dir })
   child.cmd('edit src/a.rs')
-  local uri = vim.uri_from_fname(dir .. '/src/a.rs')
+  local uri = vim.uri.from_fname(dir .. '/src/a.rs')
   local function at(line)
     return { uri = uri, range = { start = { line = line, character = 4 }, ['end'] = { line = line, character = 5 } } }
   end

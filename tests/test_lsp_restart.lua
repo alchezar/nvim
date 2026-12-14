@@ -80,13 +80,13 @@ T['restart clears stale diagnostics of files not open'] = function()
   H.start_fake_lsp(child, {}, {})
   local other = child.lua([[
     local client = vim.lsp.get_clients({ name = 'fake' })[1]
-    local uri = vim.uri_from_fname(vim.fn.tempname() .. 'b.txt')
+    local uri = vim.uri.from_fname(vim.fn.tempname() .. 'b.txt')
     vim.lsp.diagnostic.on_publish_diagnostics(nil, {
       uri = uri,
       diagnostics = { { message = 'stale', severity = 1,
         range = { start = { line = 0, character = 0 }, ['end'] = { line = 0, character = 1 } } } },
     }, { client_id = client.id, method = 'textDocument/publishDiagnostics' })
-    return vim.uri_to_bufnr(uri)
+    return vim.uri.to_buf(uri)
   ]])
   eq(child.lua_get('#vim.diagnostic.get(...)', { other }), 1)
   child.lua([[require('config.utils').restart_buf_lsp()]])
