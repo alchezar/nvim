@@ -49,6 +49,26 @@ T['SQL keyword'] = new_set({
       '    r"SELECT id FROM users",', ')];' } },
     { 'tagged nested macro', { 'let c = vec![(', '    "case",', '    // language=sql',
       '    r"SELECT id FROM users",', ')];' } },
+    -- Untagged strings read as SQL by custom/sql_detect.
+    { 'untagged binding',  { 'let q = "SELECT id FROM users";' } },
+    { 'untagged receiver', { 'qb.push(r"SELECT id FROM users".to_string());' } },
+    { 'untagged block value', { 'let q = match m {', '    A => {', '        r"UPDATE days SET x = 1"',
+      '    }', '};' }, 'UPDATE' },
+    { 'untagged tuple element', { 'let c = [(', '    "case",', '    r"DELETE FROM days",', ')];' },
+      'DELETE' },
+    { 'untagged in format!',            { 'let q = format!(r"SELECT id FROM {t}");' } },
+    { 'comment before the statement', { 'let q = r"', '    -- the oldest first',
+      '    SELECT id FROM users', '";' } },
+    { 'placeholder as the second sign', { 'let q = r"SELECT $1::date";' } },
+    -- Text that does not read as SQL takes an SQL spot or the tag.
+    { 'lowercase sqlx macro',           { 'let r = sqlx::query!("select id from users");' }, 'select' },
+    { 'lowercase sqlx function', { 'let n = sqlx::query_scalar("select count(*) from users");' },
+      'select' },
+    { 'tagged lowercase binding', { '// language=sql', 'let q = "select id from users";' }, 'select' },
+    { 'tagged lowercase tuple element', { 'let c = [(', '    "case",', '    // language=sql',
+      '    r"select id from users",', ')];' }, 'select' },
+    { 'tagged lowercase argument', { 'qb.push(/* language=sql */ "select id from users");' },
+      'select' },
   },
 })
 
@@ -59,14 +79,44 @@ end
 
 T['plain Rust string stays Rust'] = new_set({
   parametrize = {
-    { 'untagged binding',  { 'let q = "SELECT id FROM users";' } },
-    { 'other macro',       { 'println!("SELECT {}", id);' } },
-    { 'untagged receiver', { 'qb.push(r"SELECT id FROM users".to_string());' } },
+    { 'keyword alone in a macro', { 'println!("SELECT {}", id);' } },
+    { 'capitalized label',        { 'let t = "Update Trip";' },                                   'Update' },
+    { 'HTTP method',              { 'let m = "DELETE";' },                                        'DELETE' },
+    { 'message in a macro',       { 'assert!(ok, "UPDATE must not overwrite pending_delete");' }, 'UPDATE' },
+    { 'lowercase untagged',       { 'let q = "select id from users";' },                          'select' },
   },
 })
 
-T['plain Rust string stays Rust']['has no SQL'] = function(_, lines)
-  eq(has(captures(lines, 'SELECT'), 'sql:'), false)
+T['plain Rust string stays Rust']['has no SQL'] = function(_, lines, needle)
+  eq(has(captures(lines, needle or 'SELECT'), 'sql:'), false)
+end
+
+-- Two patterns matching one string would make nvim parse and paint it twice.
+T['each SQL string is injected once'] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, {
+    'fn f() {',
+    '    sqlx::query!("SELECT 1 FROM a");',
+    '    sqlx::query_scalar(r"SELECT 2 FROM b");',
+    '    QueryBuilder::new("SELECT 3 FROM c");',
+    '    let q = format!(r"SELECT 4 FROM {t}");',
+    '    // language=sql',
+    '    let q = r"SELECT 5 FROM e";',
+    '    qb.push(/* language=sql */ "SELECT 6 FROM f");',
+    '    let x = match m { A => r"SELECT 7 FROM g" };',
+    '    let y = vec![(/* language=sql */ r"SELECT 8 FROM h")];',
+    '}',
+  })
+  child.cmd('noautocmd setlocal filetype=rust')
+  eq(child.lua([[
+    vim.treesitter.start(0, 'rust')
+    local parser = vim.treesitter.get_parser(0)
+    parser:parse(true)
+    local n = 0
+    parser:for_each_tree(function(_, ltree)
+      if ltree:lang() == 'sql' then n = n + 1 end
+    end)
+    return n
+  ]]), 8)
 end
 
 T['redis Script body is Lua'] = function()
