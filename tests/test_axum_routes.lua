@@ -214,16 +214,17 @@ local function file_picker(line)
   return file
 end
 
--- Picker rows once it has any, the selected one marked by a leading `>`.
+-- Picker rows once one is selected, marked by a leading `>`. Telescope draws
+-- the caret a beat after the rows, so a busy machine sees rows without it.
 local function rows()
   return child.lua([[
     local out
-    vim.wait(2000, function()
+    vim.wait(5000, function()
       for _, w in ipairs(vim.api.nvim_list_wins()) do
         local b = vim.api.nvim_win_get_buf(w)
         if vim.bo[b].filetype == 'TelescopeResults' then
           out = vim.tbl_filter(function(r) return r ~= '' end, vim.api.nvim_buf_get_lines(b, 0, -1, false))
-          return #out > 0
+          return vim.iter(out):any(function(r) return r:sub(1, 1) == '>' end)
         end
       end
     end)
