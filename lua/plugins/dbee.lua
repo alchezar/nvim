@@ -11,6 +11,40 @@ end
 apply_drawer_highlights()
 vim.api.nvim_create_autocmd('ColorScheme', { callback = apply_drawer_highlights })
 
+-- nvim 0.13 removed BufModifiedSet, and the drawer's "modified" dot still
+-- asks for it. Serve it from OptionSet 'modified', which runs in that buffer.
+local function shim_buf_modified_set()
+  if vim.fn.exists('##BufModifiedSet') == 1 then return end
+  local utils = require('dbee.utils')
+  local create = utils.create_singleton_autocmd
+  local refresh_of = {} ---@type table<integer, function>
+  local group = vim.api.nvim_create_augroup('dbee_modified_shim', {})
+  vim.api.nvim_create_autocmd('OptionSet', {
+    group = group,
+    pattern = 'modified',
+    callback = function()
+      local refresh = refresh_of[vim.fn.bufnr()]
+      if refresh then refresh() end
+    end,
+  })
+  utils.create_singleton_autocmd = function(events, opts)
+    if not (vim.tbl_contains(events, 'BufModifiedSet') and opts.buffer) then
+      -- Tail call, so dbee's singleton key still sees its own caller.
+      return create(events, opts)
+    end
+    local buf = opts.buffer
+    if refresh_of[buf] then return end
+    refresh_of[buf] = opts.callback
+    vim.api.nvim_create_autocmd('BufWipeout', {
+      group = group,
+      buffer = buf,
+      once = true,
+      callback = function() refresh_of[buf] = nil end,
+    })
+  end
+end
+shim_buf_modified_set()
+
 -- Connection source: cwd/.env DATABASE_URL exposed as one "project" connection.
 -- Re-fetches on DirChanged via dbee.api.core.source_reload.
 local function url_decode(s)
