@@ -39,25 +39,28 @@ local function cursor_lnum(bufnr)
   return vim.api.nvim_win_get_cursor(win)[1]
 end
 
--- Suppress a layout method on the cursor line; highlight methods are left alone.
-local function skip_on_cursor(name)
-  local orig = View[name]
-  View[name] = function(self, lnum, ...)
-    if cursor_lnum(self.bufnr) == lnum then return end
-    return orig(self, lnum, ...)
+-- Since 1.4 one method draws a field's color, padding and │. On the cursor
+-- line keep only the color, with csvview's own column palette.
+local render_field = View._render_field
+View._render_field = function(self, lnum, column_index, offset, end_col, ...)
+  if cursor_lnum(self.bufnr) ~= lnum then
+    return render_field(self, lnum, column_index, offset, end_col, ...)
   end
+  local terminated = select(4, ...)
+  if terminated then
+    vim.api.nvim_buf_set_extmark(self.bufnr, NS, lnum - 1, offset, {
+      end_col = end_col,
+      hl_group = 'CsvViewCol' .. (column_index - 1) % 9,
+      strict = false,
+      undo_restore = false,
+    })
+  end
+  return true, 0
 end
-skip_on_cursor('_pad_before_field')
-skip_on_cursor('_pad_after_field')
-skip_on_cursor('_render_delimiter')
 
--- Clear a line's extmarks and repaint it; render honors the cursor via the wraps above.
+-- Clear a line's marks and repaint it; the wrap above honors the cursor.
 local function repaint(view, lnum)
-  local ids = view._extmarks[lnum]
-  if ids then
-    for _, id in ipairs(ids) do pcall(vim.api.nvim_buf_del_extmark, view.bufnr, NS, id) end
-    view._extmarks[lnum] = nil
-  end
+  view:clear_line(lnum)
   view:render_lines(lnum, lnum)
 end
 
